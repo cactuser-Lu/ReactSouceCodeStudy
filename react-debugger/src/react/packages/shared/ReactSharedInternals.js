@@ -7,8 +7,6 @@
  *
  */
 
-import * as React from 'react';
-
 import ReactSharedInternals from '../react/src/ReactSharedInternals';
 
 export default ReactSharedInternals;
