@@ -41,6 +41,9 @@ function renderRoot(root: FiberRootNode, lane: Lane) {
 		ensureRootIsScheduled(root);
 		return;
 	}
+	// 先执行上一轮的 effect，让本轮更新能拿到对应的清理函数。
+	flushPassiveEffects(root.pendingPassiveEffects);
+
 	// 初始化 workInProgress 变量
 	prepareFreshStack(root, lane);
 	do {
@@ -56,6 +59,7 @@ function renderRoot(root: FiberRootNode, lane: Lane) {
 	// 创建根 Fiber 树的 Root Fiber
 	const finishedWork = root.current.alternate;
 	root.finishedWork = finishedWork;
+	root.finishedLane = lane;
 
 	// 提交阶段的入口函数
 	commitRoot(root);
@@ -209,6 +213,13 @@ function ensureRootIsScheduled(root: FiberRootNode) {
 
 // 提交副作用
 function flushPassiveEffects(pendingPassiveEffects: PendingPassiveEffects) {
+	if (
+		pendingPassiveEffects.unmount.length === 0 &&
+		pendingPassiveEffects.update.length === 0
+	) {
+		return;
+	}
+
 	// 先触发所有 unmount destroy
 	pendingPassiveEffects.unmount.forEach((effect) => {
 		commitHookEffectListUnmount(Passive, effect);

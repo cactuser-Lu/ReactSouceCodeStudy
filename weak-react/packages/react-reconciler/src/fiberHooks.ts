@@ -52,6 +52,8 @@ export function renderWithHooks(workInProgress: FiberNode, lane: Lane) {
 	// 赋值
 	currentlyRenderingFiber = workInProgress;
 	workInProgress.memoizedState = null;
+	// 每轮渲染重新收集 effect，上一轮的 effect 仍保存在 current 上。
+	workInProgress.updateQueue = null;
 	renderLane = lane;
 
 	// 判断 Hooks 被调用的时机
