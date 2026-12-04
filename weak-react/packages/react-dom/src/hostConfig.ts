@@ -1,16 +1,27 @@
 import { FiberNode } from 'react-reconciler/src/fiber';
 import { HostComponent, HostText } from 'react-reconciler/src/workTags';
+import { Props } from 'shared/ReactTypes';
 import { DOMElement, updateFiberProps } from './SyntheticEvent';
 
 export type Container = Element;
 export type Instance = Element;
 export type TextInstance = Text;
 
-export const createInstance = (type: string, porps: any): Instance => {
-	// 处理 props
-	const element = document.createElement(type) as unknown;
-	updateFiberProps(element as DOMElement, porps);
-	return element as DOMElement;
+function updateHostProps(element: DOMElement, props: Props) {
+	updateFiberProps(element, props);
+	if (element instanceof HTMLInputElement) {
+		element.readOnly = Boolean(props.readOnly);
+		if (props.value != null) {
+			const value = String(props.value);
+			if (element.value !== value) element.value = value;
+		}
+	}
+}
+
+export const createInstance = (type: string, props: Props): Instance => {
+	const element = document.createElement(type) as DOMElement;
+	updateHostProps(element, props);
+	return element;
 };
 
 export const appendInitialChild = (
@@ -38,8 +49,7 @@ export const commitUpdate = (fiber: FiberNode) => {
 	}
 	switch (fiber.tag) {
 		case HostComponent:
-			// 处理 props
-			return updateFiberProps(fiber.stateNode, fiber.memoizedProps);
+			return updateHostProps(fiber.stateNode, fiber.memoizedProps);
 		case HostText:
 			const text = fiber.memoizedProps.content;
 			return commitTextUpdate(fiber.stateNode, text);

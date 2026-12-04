@@ -107,6 +107,7 @@ export const createWorkInProgress = (
 		// 将 effect 链表重置为空，以便在更新过程中记录新的副作用
 		workInProgress.flags = NoFlags;
 		workInProgress.subtreeFlags = NoFlags;
+		workInProgress.deletions = null;
 	}
 	// 复制当前节点的大部分属性
 	workInProgress.type = current.type;

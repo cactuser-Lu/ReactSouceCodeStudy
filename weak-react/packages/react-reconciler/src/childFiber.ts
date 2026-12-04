@@ -343,7 +343,7 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 			deleteRemainingChildren(returnFiber, currentFiber);
 		}
 
-		if (__DEV__) {
+		if (__DEV__ && newChild != null && typeof newChild !== 'boolean') {
 			console.warn('未实现的 reconcile 类型', newChild);
 		}
 		return null;
