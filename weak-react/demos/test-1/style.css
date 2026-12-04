@@ -1,0 +1,143 @@
+:root {
+	font-family: system-ui, 'Microsoft YaHei', sans-serif;
+	color: #182922;
+	background: #f1f5ef;
+}
+
+body {
+	margin: 0;
+}
+
+main {
+	display: grid;
+	gap: 20px;
+	max-width: 760px;
+	margin: 0 auto;
+	padding: clamp(32px, 9vw, 96px) 20px 40px;
+}
+
+h1 {
+	margin: 0;
+	font-size: clamp(2rem, 6vw, 3.25rem);
+	line-height: 1.15;
+}
+
+section > p {
+	margin: 0;
+	padding: 12px 20px;
+	color: #476053;
+	line-height: 1.6;
+}
+
+section {
+	overflow: hidden;
+	border: 1px solid #d4dfd6;
+	border-radius: 16px;
+	background: #fff;
+}
+
+section > header,
+li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 20px;
+}
+
+section > header {
+	background: #f9fbf8;
+}
+
+h2 {
+	margin: 0;
+	font-size: 1rem;
+	font-variant-numeric: tabular-nums;
+}
+
+ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+li {
+	border-top: 1px solid #e2e9e3;
+}
+
+li > div,
+section > header > div,
+section > div,
+label {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+section > div {
+	padding: 16px 20px;
+}
+
+input {
+	box-sizing: border-box;
+	width: 7rem;
+	min-height: 40px;
+	padding: 6px 12px;
+	border: 1px solid #c4d4c8;
+	border-radius: 8px;
+	color: inherit;
+	font: inherit;
+}
+
+output {
+	min-width: 6rem;
+	font-size: 1.25rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+small {
+	color: #476053;
+	font-variant-numeric: tabular-nums;
+}
+
+button {
+	min-height: 40px;
+	padding: 6px 12px;
+	border: 1px solid #c4d4c8;
+	border-radius: 8px;
+	background: #fff;
+	color: #1c4935;
+	font: inherit;
+	font-size: 0.875rem;
+	cursor: pointer;
+}
+
+button:hover {
+	background: #ebf4ed;
+}
+
+button:focus-visible,
+input:focus-visible {
+	outline: 2px solid #267651;
+	outline-offset: 2px;
+}
+
+section > header button:last-child {
+	border-color: #245d44;
+	background: #245d44;
+	color: #fff;
+}
+
+section > header button:last-child:hover {
+	background: #194731;
+}
+
+@media (max-width: 480px) {
+	section > header,
+	li {
+		align-items: flex-start;
+		flex-direction: column;
+	}
+}
