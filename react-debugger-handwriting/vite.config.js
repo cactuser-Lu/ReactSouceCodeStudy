@@ -1,10 +1,29 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
+import { fileURLToPath } from 'node:url';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-	plugins: [react()],
+	plugins: [
+		react(),
+		{
+			name: 'use-local-react-source',
+			config: {
+				order: 'post',
+				handler({ optimizeDeps }) {
+					// 本地 React 只有练习入口，直接加载源码，方便打断点。
+					if (optimizeDeps?.include) {
+						optimizeDeps.include = optimizeDeps.include.filter(
+							(id) =>
+								id !== 'react' && id !== 'react-dom' && !id.startsWith('react/')
+						);
+					}
+				}
+			}
+		}
+	],
+	// 练习入口会打印参数，构建时也需要执行这个 JSX 调用。
+	esbuild: { jsxSideEffects: true },
 	// 添加一些全局环境变量，防止运行时报错：xxx is not defined
 	define: {
 		__DEV__: true,
@@ -15,11 +34,8 @@ export default defineConfig({
 	// 将相关包的路径重定向
 	resolve: {
 		alias: {
-			react: path.posix.resolve('src/react/packages/react'),
-			'react-dom': path.posix.resolve('src/react/packages/react-dom'),
-			'react-reconciler': path.posix.resolve('src/react/packages/react-reconciler'),
-			scheduler: path.posix.resolve('src/react/packages/scheduler'),
-			shared: path.posix.resolve('src/react/packages/shared')
+			react: fileURLToPath(new URL('./packages/react', import.meta.url)),
+			shared: fileURLToPath(new URL('./packages/shared', import.meta.url))
 		}
 	}
 });
