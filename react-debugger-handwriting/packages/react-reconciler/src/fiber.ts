@@ -1,0 +1,86 @@
+import { Props, Key, Ref } from 'shared/ReactTypes';
+import { WorkTag } from './workTags';
+import { NoFlags, Flags } from './fiberFlags';
+import { Container } from 'hostConfig';
+
+export class FiberNode {
+	tag: WorkTag;
+	key: Key;
+	stateNode: any;
+	type: any;
+	return: FiberNode | null;
+	sibling: FiberNode | null;
+	child: FiberNode | null;
+	index: number;
+	ref: Ref;
+	pendingProps: Props;
+	memoizedProps: Props;
+	memoizedState: any;
+	alternate: FiberNode | null;
+	flags: Flags;
+	subtreeFlags: Flags;
+	updateQueue: unknown;
+
+	constructor(tag: WorkTag, pendingProps: Props, key: Key) {
+		//类型
+		this.tag = tag;
+		this.key = key;
+		this.ref = null;
+		this.stateNode = null;
+		this.type = null;
+
+		//构成树状结构
+		this.return = null;
+		this.sibling = null;
+		this.child = null;
+		this.index = 0;
+
+		//作为工作单元
+		this.pendingProps = pendingProps;
+		this.memoizedProps = null;
+		this.memoizedState = null;
+
+		this.alternate = null;
+		this.flags = NoFlags;
+		this.subtreeFlags = NoFlags;
+		this.updateQueue = null;
+	}
+}
+
+export class FiberRootNode {
+	container: Container;
+	current: FiberNode;
+	finishedWork: FiberNode | null;
+	constructor(container: Container, hostRootFiber: FiberNode) {
+		this.container = container;
+		this.current = hostRootFiber;
+		hostRootFiber.stateNode = this;
+		this.finishedWork = null;
+	}
+}
+
+export function createWorkInProgress(
+	current: FiberNode,
+	pendingProps: Props
+): FiberNode {
+	let workInProgress = current.alternate;
+	if (workInProgress === null) {
+		workInProgress = new FiberNode(current.tag, pendingProps, current.key);
+		workInProgress.stateNode = current.stateNode;
+
+		workInProgress.alternate = current;
+		current.alternate = workInProgress;
+	} else {
+		workInProgress.pendingProps = pendingProps;
+		workInProgress.flags = NoFlags;
+		workInProgress.subtreeFlags = NoFlags;
+	}
+	// 复制当前节点的大部分属性
+	workInProgress.type = current.type;
+	workInProgress.updateQueue = current.updateQueue;
+	workInProgress.child = current.child;
+	workInProgress.memoizedProps = current.memoizedProps;
+	workInProgress.memoizedState = current.memoizedState;
+
+	return workInProgress;
+}
