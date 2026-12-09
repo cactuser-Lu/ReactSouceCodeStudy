@@ -1,13 +1,15 @@
 /** @jsxRuntime classic */
 import * as React from 'react';
-import { TaskListDemo } from './TaskListDemo';
+import { createRoot } from 'react-dom/client';
 
-// const increment = () => console.log('点击 +1');
+const container = document.getElementById('root');
+const root = createRoot(container);
 
-// <button onClick={increment}>+1</button>;
-<div>
-	<span>1</span>
-	<span>2</span>
-</div>;
+const element = (
+	<div>
+		<span>1</span>
+		<span>2</span>
+	</div>
+);
 
-<TaskListDemo />;
+root.render(element);

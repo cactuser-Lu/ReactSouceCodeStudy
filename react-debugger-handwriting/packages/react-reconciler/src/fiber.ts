@@ -1,5 +1,5 @@
-import { Props, Key, Ref } from 'shared/ReactTypes';
-import { WorkTag } from './workTags';
+import { Props, Key, Ref, ReactElementType } from 'shared/ReactTypes';
+import { FunctionComponent, HostComponent, WorkTag } from './workTags';
 import { NoFlags, Flags } from './fiberFlags';
 import { Container } from 'hostConfig';
 
@@ -83,4 +83,17 @@ export function createWorkInProgress(
 	workInProgress.memoizedState = current.memoizedState;
 
 	return workInProgress;
+}
+
+export function createFiberFromElement(element: ReactElementType): FiberNode {
+	const { type, key, props } = element;
+	let fiberTag: WorkTag = FunctionComponent;
+	if (typeof type === 'string') {
+		fiberTag = HostComponent;
+	} else if (typeof type !== 'function') {
+		console.warn('未定义的 type 类型', element);
+	}
+
+	const fiber = new FiberNode(fiberTag, props, key);
+	return fiber;
 }

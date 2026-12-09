@@ -1,0 +1,60 @@
+import { ReactElementType } from 'shared/ReactTypes';
+import { FiberNode } from './fiber';
+import { UpdateQueue, processUpdateQueue } from './updateQueue';
+import { HostComponent, HostRoot, HostText } from './workTags';
+import { reconcileChildFibers, mountChildFibers } from './childFiber';
+
+export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
+	switch (workInProgress.tag) {
+		case HostRoot:
+			return updateHostRoot(workInProgress);
+		case HostComponent:
+			return updateHostComponent(workInProgress);
+		case HostText:
+			return updateHostText();
+		default:
+			return null;
+	}
+};
+
+function updateHostRoot(workInProgress: FiberNode) {
+	const baseState = workInProgress.memoizedState;
+	const updateQueue = workInProgress.updateQueue as UpdateQueue<Element>;
+	const pending = updateQueue.shared.pending;
+
+	updateQueue.shared.pending = null;
+
+	const { memoizedState } = processUpdateQueue(baseState, pending);
+	workInProgress.memoizedState = memoizedState;
+
+	const nextChildren = memoizedState;
+	reconcileChildren(workInProgress, nextChildren);
+	return workInProgress.child;
+}
+
+function updateHostComponent(workInProgress: FiberNode) {
+	const nextProps = workInProgress.pendingProps;
+	const nextChildren = nextProps.children;
+	reconcileChildren(workInProgress, nextChildren);
+	return workInProgress.child;
+}
+
+function updateHostText() {
+	return null;
+}
+
+function reconcileChildren(
+	workInProgress: FiberNode,
+	children: ReactElementType
+) {
+	const current = workInProgress.alternate;
+	if (current !== null) {
+		workInProgress.child = reconcileChildFibers(
+			workInProgress,
+			current?.child,
+			children
+		);
+	} else {
+		workInProgress.child = mountChildFibers(workInProgress, null, children);
+	}
+}

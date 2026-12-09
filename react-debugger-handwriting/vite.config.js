@@ -35,6 +35,15 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			react: fileURLToPath(new URL('./packages/react', import.meta.url)),
+			'react-dom/client': fileURLToPath(
+				new URL('./packages/react-dom/index.ts', import.meta.url)
+			),
+			'react-reconciler': fileURLToPath(
+				new URL('./packages/react-reconciler', import.meta.url)
+			),
+			hostConfig: fileURLToPath(
+				new URL('./packages/react-dom/src/hostConfig.ts', import.meta.url)
+			),
 			shared: fileURLToPath(new URL('./packages/shared', import.meta.url))
 		}
 	}

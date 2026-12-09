@@ -1,0 +1,9 @@
+{
+	"name": "react-dom",
+	"version": "1.0.0",
+	"module": "index.ts",
+	"dependencies": {
+		"react-reconciler": "workspace:*",
+		"shared": "workspace:*"
+	}
+}

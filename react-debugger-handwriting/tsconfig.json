@@ -15,6 +15,10 @@
 		"noEmit": true,
 		"skipLibCheck": true,
 		"baseUrl": "./packages",
+		"paths": {
+			"react-dom/client": ["./react-dom/index.ts"],
+			"hostConfig": ["./react-dom/src/hostConfig.ts"]
+		},
 		"allowJs": true,
 		"jsx": "react"
 	}
