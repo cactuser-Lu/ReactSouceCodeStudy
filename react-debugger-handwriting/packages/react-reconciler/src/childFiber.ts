@@ -43,6 +43,11 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 					return placeSingleChild(
 						reconcileSingElement(returnFiber, currentFiber, newChild)
 					);
+				default:
+					if (__DEV__) {
+						console.warn('未实现的 reconcile 类型', newChild);
+					}
+					break;
 			}
 		}
 

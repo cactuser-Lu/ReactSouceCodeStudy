@@ -8,7 +8,6 @@ const root = createRoot(container);
 const element = (
 	<div>
 		<span>1</span>
-		<span>2</span>
 	</div>
 );
 

@@ -95,5 +95,6 @@ export function createFiberFromElement(element: ReactElementType): FiberNode {
 	}
 
 	const fiber = new FiberNode(fiberTag, props, key);
+	fiber.type = type;
 	return fiber;
 }
