@@ -4,6 +4,8 @@ import { FiberNode, FiberRootNode, createWorkInProgress } from './fiber';
 import { beginWork } from './beginWork';
 import { completeWork } from './completeWork';
 import { HostRoot } from './workTags';
+import { MutationMask, NoFlags } from './fiberFlags';
+import { commitMutationEffects } from './commitWork';
 
 let workInProgress: FiberNode | null = null;
 
@@ -32,6 +34,32 @@ function renderRoot(root: FiberRootNode) {
 			throw e;
 		}
 	} while (true);
+
+	const finishedWork = root.current.alternate;
+	root.finishedWork = finishedWork;
+
+	commitRoot(root);
+}
+
+function commitRoot(root: FiberRootNode) {
+	const finishedWork = root.finishedWork;
+	if (finishedWork === null) return;
+
+	console.log('commit阶段开始');
+
+	root.finishedWork = null;
+
+	const subtreeHasEffects =
+		(finishedWork.subtreeFlags & MutationMask) !== NoFlags;
+	const rootEffects = (finishedWork.flags & MutationMask) !== NoFlags;
+
+	if (subtreeHasEffects || rootEffects) {
+		commitMutationEffects(finishedWork);
+
+		root.current = finishedWork;
+	} else {
+		root.current = finishedWork;
+	}
 }
 
 function prepareFreshStack(root: FiberRootNode) {

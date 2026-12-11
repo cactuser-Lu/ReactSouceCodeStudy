@@ -25,9 +25,9 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 	function reconcileSingleTextNode(
 		returnFiber: FiberNode,
 		currentFiber: FiberNode | null,
-		newChild: ReactElementType
+		content: ReactElementType
 	) {
-		const fiber = new FiberNode(HostText, { newChild }, null);
+		const fiber = new FiberNode(HostText, { content }, null);
 		fiber.return = returnFiber;
 		return fiber;
 	}

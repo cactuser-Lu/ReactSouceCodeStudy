@@ -4,19 +4,32 @@ export type Container = Element;
 export type Instance = Element;
 export type TextInstance = Text;
 
-export function createInstance(type: string, props: Props): Instance | null {
-	// TODO: 创建宿主元素。
-	return null;
+export function createInstance(type: string, props: Props): Instance {
+	const element = document.createElement(type);
+	return element;
 }
 
 export function appendInitialChild(
 	parent: Container,
 	child: Instance | TextInstance
-): void {
-	// TODO: 挂载初次渲染的子节点。
+) {
+	parent.appendChild(child);
 }
 
 export function createTextInstance(content: string): TextInstance | null {
-	// TODO: 创建文本节点。
-	return null;
+	const element = document.createTextNode(content);
+	return element;
+}
+
+export function appendChildToContainer(
+	child: any,
+	parent: Instance | Container
+) {
+	// if (child.parent !== -1 && child.parent !== parent.rootID) {
+	// 	throw new Error('不能重复挂载child');
+	// }
+
+	// child.parent = parent.rootID;
+	// parent.children.push(child);
+	parent.appendChild(child);
 }

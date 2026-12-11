@@ -7,7 +7,9 @@ const root = createRoot(container);
 
 const element = (
 	<div>
-		<span>1</span>
+		<span>
+			<p>000300</p>
+		</span>
 	</div>
 );
 

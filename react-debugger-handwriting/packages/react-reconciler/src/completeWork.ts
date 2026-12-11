@@ -38,7 +38,7 @@ export function completeWork(workInProgress: FiberNode) {
 			if (current !== null && workInProgress.stateNode !== null) {
 				// TODO: 组件的更新阶段
 			} else {
-				const instance = createInstance(newProps.content);
+				const instance = createTextInstance(newProps.content);
 				workInProgress.stateNode = instance;
 			}
 			// 收集更新 flags
