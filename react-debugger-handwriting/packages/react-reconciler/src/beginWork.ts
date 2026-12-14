@@ -1,7 +1,12 @@
 import { ReactElementType } from 'shared/ReactTypes';
 import { FiberNode } from './fiber';
 import { UpdateQueue, processUpdateQueue } from './updateQueue';
-import { HostComponent, HostRoot, HostText } from './workTags';
+import {
+	HostComponent,
+	HostRoot,
+	HostText,
+	FunctionComponent
+} from './workTags';
 import { reconcileChildFibers, mountChildFibers } from './childFiber';
 
 export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
@@ -10,6 +15,8 @@ export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
 			return updateHostRoot(workInProgress);
 		case HostComponent:
 			return updateHostComponent(workInProgress);
+		case FunctionComponent:
+			return updateFunctionComponent(workInProgress);
 		case HostText:
 			return updateHostText();
 		default:
@@ -37,6 +44,19 @@ function updateHostComponent(workInProgress: FiberNode) {
 	const nextChildren = nextProps.children;
 	reconcileChildren(workInProgress, nextChildren);
 	return workInProgress.child;
+}
+
+function updateFunctionComponent(workInProgress: FiberNode) {
+	const nextChildren = renderWithHooks(workInProgress);
+	reconcileChildren(workInProgress, nextChildren);
+	return workInProgress.child;
+}
+
+function renderWithHooks(workInProgress: FiberNode) {
+	const Component = workInProgress.type;
+	const nextProps = workInProgress.pendingProps;
+	const child = Component(nextProps);
+	return child;
 }
 
 function updateHostText() {

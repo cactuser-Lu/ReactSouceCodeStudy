@@ -34,6 +34,9 @@ export function completeWork(workInProgress: FiberNode) {
 			// 收集更新 flags
 			bubbleProperties(workInProgress);
 			return null;
+		case FunctionComponent:
+			bubbleProperties(workInProgress);
+			return null;
 		case HostText:
 			if (current !== null && workInProgress.stateNode !== null) {
 				// TODO: 组件的更新阶段
