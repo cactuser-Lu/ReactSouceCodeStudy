@@ -7,7 +7,7 @@ import {
 	createUpdateQueue,
 	enqueueUpdate
 } from './updateQueue';
-import { ReactElementType } from 'shared/ReactTypes';
+import type { ReactElementType } from 'shared/ReactTypes';
 import { scheduleUpdateOnFiber } from './workLoop';
 
 export function createContainer(container: Container) {

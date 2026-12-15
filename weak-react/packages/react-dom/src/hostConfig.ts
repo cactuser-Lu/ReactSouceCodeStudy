@@ -19,7 +19,7 @@ function updateHostProps(element: DOMElement, props: Props) {
 }
 
 export const createInstance = (type: string, props: Props): Instance => {
-	const element = document.createElement(type) as DOMElement;
+	const element = document.createElement(type) as unknown as DOMElement;
 	updateHostProps(element, props);
 	return element;
 };
