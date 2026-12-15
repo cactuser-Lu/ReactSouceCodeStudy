@@ -8,6 +8,7 @@ import {
 	FunctionComponent
 } from './workTags';
 import { reconcileChildFibers, mountChildFibers } from './childFiber';
+import { renderWithHooks } from './fiberHooks';
 
 export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
 	switch (workInProgress.tag) {
@@ -52,12 +53,12 @@ function updateFunctionComponent(workInProgress: FiberNode) {
 	return workInProgress.child;
 }
 
-function renderWithHooks(workInProgress: FiberNode) {
-	const Component = workInProgress.type;
-	const nextProps = workInProgress.pendingProps;
-	const child = Component(nextProps);
-	return child;
-}
+// function renderWithHooks(workInProgress: FiberNode) {
+// 	const Component = workInProgress.type;
+// 	const nextProps = workInProgress.pendingProps;
+// 	const child = Component(nextProps);
+// 	return child;
+// }
 
 function updateHostText() {
 	return null;
