@@ -1,8 +1,12 @@
-import { ReactElementType } from 'shared/ReactTypes';
-import { FiberNode, createFiberFromElement } from './fiber';
+import { Props, ReactElementType } from 'shared/ReactTypes';
+import {
+	FiberNode,
+	createFiberFromElement,
+	createWorkInProgress
+} from './fiber';
 import { REACT_ELEMENT_TYPE } from 'shared/ReactSymbols';
 import { HostText } from './workTags';
-import { Placement } from './fiberFlags';
+import { ChildDeletion, Placement } from './fiberFlags';
 
 function ChildReconciler(shouldTrackSideEffects: boolean) {
 	function placeSingleChild(fiber: FiberNode) {
@@ -17,6 +21,23 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		currentFiber: FiberNode | null,
 		newChild: ReactElementType
 	) {
+		if (currentFiber !== null) {
+			if (currentFiber.key === newChild.key) {
+				if (newChild.$$typeof === REACT_ELEMENT_TYPE) {
+					if (currentFiber.type === newChild.type) {
+						const existing = useFiber(currentFiber, newChild.props);
+						existing.return = returnFiber;
+						return existing;
+					} else {
+						deleteChild(returnFiber, currentFiber);
+					}
+				} else {
+					console.warn('还没有实现这个类型');
+				}
+			} else {
+				deleteChild(returnFiber, currentFiber);
+			}
+		}
 		const fiber = createFiberFromElement(newChild);
 		fiber.return = returnFiber;
 		return fiber;
@@ -27,9 +48,36 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		currentFiber: FiberNode | null,
 		content: ReactElementType
 	) {
+		if (currentFiber !== null) {
+			if (currentFiber.tag === HostText) {
+				const existing = useFiber(currentFiber, { content });
+				existing.return = returnFiber;
+				return existing;
+			} else {
+				deleteChild(returnFiber, currentFiber);
+			}
+		}
 		const fiber = new FiberNode(HostText, { content }, null);
 		fiber.return = returnFiber;
 		return fiber;
+	}
+
+	function useFiber(fiber: FiberNode, newProps: Props) {
+		const clone = createWorkInProgress(fiber, newProps);
+		clone.index = 0;
+		clone.sibling = null;
+		return clone;
+	}
+
+	function deleteChild(fiber: FiberNode, childToDelete: FiberNode) {
+		if (!shouldTrackSideEffects) return;
+		const deletions = fiber.deletions;
+		if (deletions === null) {
+			fiber.deletions = [childToDelete];
+			fiber.flags |= ChildDeletion;
+		} else {
+			deletions.push(childToDelete);
+		}
 	}
 
 	return function reconcilechildrenFibers(

@@ -25,7 +25,8 @@ export function completeWork(workInProgress: FiberNode) {
 			return null;
 		case HostComponent:
 			if (current !== null && workInProgress.stateNode !== null) {
-				// TODO: 组件的更新阶段
+				//  组件的更新阶段
+				updateHostComponent(current, workInProgress);
 			} else {
 				const instance = createInstance(workInProgress.type, newProps);
 				appendAllChildren(instance, workInProgress);
@@ -39,7 +40,8 @@ export function completeWork(workInProgress: FiberNode) {
 			return null;
 		case HostText:
 			if (current !== null && workInProgress.stateNode !== null) {
-				// TODO: 组件的更新阶段
+				// 组件的更新阶段
+				updateHostText(current, workInProgress);
 			} else {
 				const instance = createTextInstance(newProps.content);
 				workInProgress.stateNode = instance;
@@ -53,6 +55,22 @@ export function completeWork(workInProgress: FiberNode) {
 			}
 			return null;
 	}
+}
+
+function updateHostComponent(current: FiberNode, workInProgress: FiberNode) {
+	markUpdate(workInProgress);
+}
+
+function updateHostText(current: FiberNode, workInProgress: FiberNode) {
+	const oldText = current.memoizedProps.content;
+	const newText = workInProgress.pendingProps.content;
+	if (oldText !== newText) {
+		markUpdate(workInProgress);
+	}
+}
+
+function markUpdate(workInProgress: FiberNode) {
+	workInProgress.flags |= Update;
 }
 
 function appendAllChildren(

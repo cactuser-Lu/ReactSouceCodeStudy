@@ -20,6 +20,7 @@ export class FiberNode {
 	flags: Flags;
 	subtreeFlags: Flags;
 	updateQueue: unknown;
+	deletions: Array<FiberNode> | null;
 
 	constructor(tag: WorkTag, pendingProps: Props, key: Key) {
 		//类型
@@ -44,6 +45,7 @@ export class FiberNode {
 		this.flags = NoFlags;
 		this.subtreeFlags = NoFlags;
 		this.updateQueue = null;
+		this.deletions = null; // 指向待删除的子节点，用于在协调过程中进行删除
 	}
 }
 
