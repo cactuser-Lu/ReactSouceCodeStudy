@@ -2,8 +2,8 @@
 
 import {
 	Container,
-	TextInstance,
 	appendChildToContainer,
+	commitUpdate,
 	removeChild
 } from 'hostConfig';
 import { FiberNode, FiberRootNode } from './fiber';
@@ -70,26 +70,6 @@ function commitMutationEffectsOnFiber(finishedWork: FiberNode) {
 		finishedWork.flags &= ~ChildDeletion;
 	}
 }
-
-export const commitUpdate = (fiber: FiberNode) => {
-	switch (fiber.tag) {
-		case HostComponent:
-			break;
-		case HostText:
-			const text = fiber.memoizedProps.content;
-			commitTextUpdate(fiber.stateNode, text);
-			break;
-		default:
-			console.warn('还没有实现');
-	}
-};
-
-export const commitTextUpdate = (
-	textInstance: TextInstance,
-	content: string
-) => {
-	textInstance.textContent = content;
-};
 
 const commitDeletion = (childToDelete: FiberNode) => {
 	console.log('执行 Deletion 操作', childToDelete);

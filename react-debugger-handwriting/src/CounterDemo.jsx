@@ -10,10 +10,18 @@ export function CounterDemo() {
 		setTime((time) => time + 1);
 	}
 
+	function onClickCapture(e) {
+		console.log(e, 'capture');
+	}
+
 	// setCount(count + 1);
 	// setTime(time + 1);
 	// setCount(2);
 	// setTime(102);
 
-	return <div onClick={increment}>{'conut:' + count + '-time:' + time}</div>;
+	return (
+		<div onClick={increment} onClickCapture={onClickCapture}>
+			{'conut:' + count + '-time:' + time}
+		</div>
+	);
 }
