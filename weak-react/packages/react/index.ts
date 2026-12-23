@@ -7,6 +7,8 @@ import {
 	createElement as createElementFn,
 	isValidElement as isValidElementFn
 } from './src/jsx';
+// Fragment 用于经典 JSX 运行时（React.createElement(React.Fragment, ...)）
+export { Fragment } from './src/jsx';
 
 export const useState: Dispatcher['useState'] = (initialState) => {
 	const dispatcher = resolveDispatcher();

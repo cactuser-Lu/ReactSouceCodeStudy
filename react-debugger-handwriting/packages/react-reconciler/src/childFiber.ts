@@ -8,6 +8,8 @@ import { REACT_ELEMENT_TYPE } from 'shared/ReactSymbols';
 import { HostText } from './workTags';
 import { ChildDeletion, Placement } from './fiberFlags';
 
+type ExistingChildren = Map<string | number, FiberNode>;
+
 function ChildReconciler(shouldTrackSideEffects: boolean) {
 	function placeSingleChild(fiber: FiberNode) {
 		if (shouldTrackSideEffects && fiber.alternate === null) {
@@ -15,27 +17,25 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		}
 		return fiber;
 	}
-	// 对比 currentFiber 与 ReactElement（通过 key 进行 diff 对比，此处先省略）
+	// 对比 currentFiber 与 ReactElement（通过 key 进行 diff 对比）
 	function reconcileSingElement(
 		returnFiber: FiberNode,
 		currentFiber: FiberNode | null,
 		newChild: ReactElementType
 	) {
-		if (currentFiber !== null) {
+		while (currentFiber !== null) {
 			if (currentFiber.key === newChild.key) {
-				if (newChild.$$typeof === REACT_ELEMENT_TYPE) {
-					if (currentFiber.type === newChild.type) {
-						const existing = useFiber(currentFiber, newChild.props);
-						existing.return = returnFiber;
-						return existing;
-					} else {
-						deleteChild(returnFiber, currentFiber);
-					}
-				} else {
-					console.warn('还没有实现这个类型');
+				if (currentFiber.type === newChild.type) {
+					const existing = useFiber(currentFiber, newChild.props);
+					existing.return = returnFiber;
+					deleteRemainingChildren(returnFiber, currentFiber.sibling);
+					return existing;
 				}
+				deleteRemainingChildren(returnFiber, currentFiber);
+				break;
 			} else {
 				deleteChild(returnFiber, currentFiber);
+				currentFiber = currentFiber.sibling;
 			}
 		}
 		const fiber = createFiberFromElement(newChild);
@@ -48,18 +48,115 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		currentFiber: FiberNode | null,
 		content: ReactElementType
 	) {
-		if (currentFiber !== null) {
+		while (currentFiber !== null) {
 			if (currentFiber.tag === HostText) {
 				const existing = useFiber(currentFiber, { content });
 				existing.return = returnFiber;
+				deleteRemainingChildren(returnFiber, currentFiber.sibling);
 				return existing;
-			} else {
-				deleteChild(returnFiber, currentFiber);
 			}
+			deleteChild(returnFiber, currentFiber);
+			currentFiber = currentFiber.sibling;
 		}
 		const fiber = new FiberNode(HostText, { content }, null);
 		fiber.return = returnFiber;
 		return fiber;
+	}
+
+	function reconcileChildrenArray(
+		returnFiber: FiberNode,
+		currentFiber: FiberNode | null,
+		newChild: any[]
+	) {
+		// 最后一个可复用 Fiber 在 current 中的 index
+		let lastPlacedIndex: number = 0;
+		// 创建的第一个新 Fiber
+		let firstNewFiber: FiberNode | null = null;
+		// 创建的最后一个新 Fiber
+		let lastNewFiber: FiberNode | null = null;
+
+		const existingChildren: ExistingChildren = new Map();
+		let current = currentFiber;
+		while (current !== null) {
+			const keyToUse =
+				current.key !== null ? current.key : current.index.toString();
+			existingChildren.set(keyToUse, current);
+			current = current.sibling;
+		}
+
+		for (let i = 0; i < newChild.length; i++) {
+			const after = newChild[i];
+			const newFiber = updateFromMap(returnFiber, existingChildren, i, after);
+
+			if (newFiber === null) continue;
+
+			newFiber.index = i;
+			newFiber.return = returnFiber;
+
+			if (lastNewFiber === null) {
+				lastNewFiber = newFiber;
+				firstNewFiber = newFiber;
+			} else {
+				lastNewFiber.sibling = newFiber;
+				lastNewFiber = newFiber;
+			}
+
+			if (!shouldTrackSideEffects) continue;
+
+			const current = newFiber.alternate;
+			if (current !== null) {
+				const oldIndex = current.index;
+				if (oldIndex < lastPlacedIndex) {
+					newFiber.flags |= Placement;
+					continue;
+				} else {
+					lastPlacedIndex = oldIndex;
+				}
+			} else {
+				newFiber.flags |= Placement;
+			}
+		}
+
+		existingChildren.forEach((fiber) => deleteChild(returnFiber, fiber));
+
+		return firstNewFiber;
+	}
+
+	function updateFromMap(
+		returnFiber: FiberNode,
+		existingChildren: ExistingChildren,
+		index: number,
+		element: any
+	) {
+		const keyToUse = element.key !== null ? element.key : index.toString();
+		const before = existingChildren.get(keyToUse);
+
+		if (typeof element === 'string' || typeof element === 'number') {
+			if (before && before.tag === HostText) {
+				existingChildren.delete(keyToUse);
+				return useFiber(before, { content: element + '' });
+			}
+			return new FiberNode(HostText, { content: element + '' }, null);
+		}
+
+		if (typeof element === 'object' && element !== null) {
+			switch (element.$$typeof) {
+				case REACT_ELEMENT_TYPE:
+					if (before && before.type === element.type) {
+						existingChildren.delete(keyToUse);
+						return useFiber(before, element.props);
+					}
+					return createFiberFromElement(element);
+				// TODO case REACT_FRAGMENT_TYPE
+				default:
+					break;
+			}
+		}
+		// TODO 数组类型的element，如：<ul>{[<li/>, <li/>]}</ul>
+		if (Array.isArray(element) && __DEV__) {
+			console.warn('还未实现数组类型的child', element);
+		}
+		return null;
 	}
 
 	function useFiber(fiber: FiberNode, newProps: Props) {
@@ -80,12 +177,28 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		}
 	}
 
+	function deleteRemainingChildren(
+		returnFiber: FiberNode,
+		currentFiber: FiberNode | null
+	): void {
+		if (!shouldTrackSideEffects) return;
+		let childToDelete = currentFiber;
+		while (childToDelete !== null) {
+			deleteChild(returnFiber, childToDelete);
+			childToDelete = childToDelete.sibling;
+		}
+	}
+
 	return function reconcilechildrenFibers(
 		returnFiber: FiberNode,
 		currentFiber: FiberNode | null,
 		newChild: ReactElementType
 	) {
 		if (typeof newChild === 'object' && newChild !== null) {
+			if (Array.isArray(newChild)) {
+				return reconcileChildrenArray(returnFiber, currentFiber, newChild);
+			}
+
 			switch (newChild.$$typeof) {
 				case REACT_ELEMENT_TYPE:
 					return placeSingleChild(

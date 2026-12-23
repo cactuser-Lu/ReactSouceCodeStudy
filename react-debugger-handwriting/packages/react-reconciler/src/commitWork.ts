@@ -2,8 +2,10 @@
 
 import {
 	Container,
+	Instance,
 	appendChildToContainer,
 	commitUpdate,
+	insertChildToContainer,
 	removeChild
 } from 'hostConfig';
 import { FiberNode, FiberRootNode } from './fiber';
@@ -63,11 +65,11 @@ function commitMutationEffectsOnFiber(finishedWork: FiberNode) {
 				commitDeletion(childToDelete);
 			});
 		}
-		finishedWork.flags &= ~Update;
+		finishedWork.flags &= ~ChildDeletion;
 	}
 	if ((flags & Update) !== NoFlags) {
 		commitUpdate(finishedWork);
-		finishedWork.flags &= ~ChildDeletion;
+		finishedWork.flags &= ~Update;
 	}
 }
 
@@ -135,8 +137,43 @@ const commitPlacement = (finishedWork: FiberNode) => {
 	console.log('执行 Placement 操作', finishedWork);
 
 	const hostParent = getHostParent(finishedWork);
+	const sibling = getHostSibiling(finishedWork);
 	if (hostParent !== null) {
-		appendPlacementNodeIntoContainer(finishedWork, hostParent);
+		appendPlacementNodeIntoContainer(finishedWork, hostParent, sibling);
+	}
+};
+
+const getHostSibiling = (finishedWork: FiberNode) => {
+	let node = finishedWork;
+	findSibling: while (true) {
+		while (node.sibling === null) {
+			const parent = node.return;
+			if (
+				parent === null ||
+				node.tag === HostComponent ||
+				node.tag === HostText
+			) {
+				return null;
+			}
+			node = parent;
+		}
+
+		node = node.sibling;
+
+		while (node.tag !== HostComponent && node.tag !== HostText) {
+			if ((node.flags & Placement) !== NoFlags) {
+				continue findSibling;
+			}
+
+			if (node.child === null) {
+				continue findSibling;
+			} else {
+				node = node.child;
+			}
+		}
+		if ((node.flags & Placement) === NoFlags) return node.stateNode;
+
+		return null;
 	}
 };
 
@@ -164,10 +201,15 @@ const getHostParent = (filber: FiberNode): Container | null => {
 
 const appendPlacementNodeIntoContainer = (
 	finishedWork: FiberNode,
-	hostParent: Container
+	hostParent: Container,
+	before?: Instance
 ) => {
 	if (finishedWork.tag === HostComponent || finishedWork.tag === HostText) {
-		appendChildToContainer(finishedWork.stateNode, hostParent);
+		if (before) {
+			insertChildToContainer(finishedWork.stateNode, hostParent, before);
+		} else {
+			appendChildToContainer(finishedWork.stateNode, hostParent);
+		}
 	} else {
 		const child = finishedWork.child;
 		if (child !== null) {

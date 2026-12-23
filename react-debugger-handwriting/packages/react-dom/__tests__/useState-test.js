@@ -1,5 +1,5 @@
 /**
- * useState（mount 阶段）测试用例
+ * useState 测试用例
  * 对应手写的 packages/react-reconciler/src/fiberHooks.ts
  */
 'use strict';
@@ -7,7 +7,7 @@
 let React;
 let ReactDOMClient;
 
-describe('useState（mount 阶段）', () => {
+describe('useState', () => {
 	beforeEach(() => {
 		jest.resetModules();
 		React = require('react');
@@ -76,7 +76,7 @@ describe('useState（mount 阶段）', () => {
 		expect(container.innerHTML).toContain('ok');
 	});
 
-	it('dispatch 可调用且不报错（update 流程尚未实现）', () => {
+	it('连续更新时复用同一个文本节点', () => {
 		const container = document.createElement('div');
 		let setCountRef = null;
 
@@ -88,10 +88,11 @@ describe('useState（mount 阶段）', () => {
 
 		ReactDOMClient.createRoot(container).render(React.createElement(Counter));
 
-		// 当前 HooksDispatcherOnUpdate.useState 仍是 mountState，
-		// 这里只验证 dispatch 触发更新流程时不会抛错
-		expect(() => setCountRef(1)).not.toThrow();
-		expect(container.innerHTML).toContain('count: 0');
+		const text = container.firstChild.firstChild;
+		setCountRef(1);
+		setCountRef(2);
+		expect(container.firstChild.firstChild).toBe(text);
+		expect(container.textContent).toBe('count: 2');
 	});
 
 	it('renderIntoDocument 工具可以渲染组件', () => {

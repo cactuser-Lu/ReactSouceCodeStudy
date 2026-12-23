@@ -65,6 +65,14 @@ export function appendChildToContainer(
 	parent.appendChild(child);
 }
 
+export const insertChildToContainer = (
+	child: Instance,
+	container: Container,
+	before: Instance
+) => {
+	container.insertBefore(child, before);
+};
+
 export const removeChild = (
 	child: Instance | TextInstance,
 	container: Container

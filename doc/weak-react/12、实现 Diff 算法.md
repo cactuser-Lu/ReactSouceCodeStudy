@@ -1,5 +1,7 @@
 ## 12-1 Diff 算法简介
 
+> [配套复习笔记｜多节点 Diff 与 getHostSibling](12、补充笔记：多节点%20Diff%20与%20getHostSibling.md) 包含列表重排推演、DOM 反查的反例、before 批量回填方案和断点自测。
+
 React 的 Diff 算法用于比较虚拟 DOM 树的不同版本，并计算出最小的更新操作，以减少实际 DOM 操作的数量。它的核心思想是尽量复用已有的 DOM 节点，而不是直接重新创建整个 DOM 树，以减少不必要的 DOM 操作，提高性能，确保只有必要的部分被更新。
 
 以下是 React Diff 算法的主要步骤：
@@ -417,7 +419,45 @@ export const insertChildToContainer = (child: Instance, container: Container, be
 ```
 
 ---
-
+```ts
+setState
+    │
+    ▼
+scheduleUpdateOnFiber
+    │
+    ▼
+renderRoot
+    │
+    ▼
+workLoop
+    │
+    ├── beginWork
+    │       │
+    │       ▼
+    │   reconcileChildren
+    │       │
+    │       ▼
+    │   reconcileChildFibers
+    │       │
+    │       ├── reconcileSingElement       单节点 Diff（已完成）
+    │       ├── reconcileSingleTextNode    文本节点 Diff（已完成）
+    │       └── reconcileChildrenArray     多节点 Diff（本章重点）
+    │
+    ├── completeWork
+    │       ├── 创建或复用 DOM
+    │       ├── 标记 Update
+    │       └── 冒泡 subtreeFlags
+    │
+    ▼
+commitRoot
+    │
+    ▼
+commitMutationEffects
+    │
+    ├── Placement       插入、移动
+    ├── ChildDeletion   删除
+    └── Update          更新
+```
 至此，我们就实现了单节点和多节点的 Diff 算法，但节点为 `Fragment` 和嵌套数组的情况暂未支持，下一节我们就来实现 `Fragment`，使得 Diff 算法更完备。
 
 相关代码可在 `git tag weak-react-v1.12` 查看，地址：https://github.com/XC0703/ReactSouceCodeStudy/tree/weak-react-v1.12

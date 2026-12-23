@@ -13,7 +13,7 @@ interface Paths {
 }
 
 interface SyntheticEvent extends Event {
-	__stopPropagation: Boolean;
+	__stopPropagation: boolean;
 }
 
 export interface DOMElement extends Element {

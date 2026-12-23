@@ -188,10 +188,10 @@ const appendPlacementNodeIntoContainer = (
 	} else {
 		const child = finishedWork.child;
 		if (child !== null) {
-			appendPlacementNodeIntoContainer(child, hostParent);
+			appendPlacementNodeIntoContainer(child, hostParent, before);
 			let sibling = child.sibling;
 			while (sibling !== null) {
-				appendPlacementNodeIntoContainer(sibling, hostParent);
+				appendPlacementNodeIntoContainer(sibling, hostParent, before);
 				sibling = sibling.sibling;
 			}
 		}

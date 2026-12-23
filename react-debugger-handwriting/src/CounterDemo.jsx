@@ -6,8 +6,8 @@ export function CounterDemo() {
 	const [time, setTime] = React.useState(100);
 
 	function increment() {
-		setCount((count) => count + 1);
-		setTime((time) => time + 1);
+		setCount(count + 1);
+		setTime(time + 1);
 	}
 
 	function onClickCapture(e) {
@@ -18,10 +18,28 @@ export function CounterDemo() {
 	// setTime(time + 1);
 	// setCount(2);
 	// setTime(102);
+	//{'conut:' + count + '-time:' + time}
 
 	return (
 		<div onClick={increment} onClickCapture={onClickCapture}>
-			{'conut:' + count + '-time:' + time}
+			{/* {count ? 'conut:' + count : '-time:' + time} */}
+			{/* {count >= 0 && <div>A</div>}
+			{count === 0 && <div>B</div>}
+			{count === 0 && <div>C</div>} */}
+
+			{count === 0 ? (
+				<ul>
+					<li key="A">A</li>
+					<li key="B">B</li>
+					<li key="C">C</li>
+				</ul>
+			) : (
+				<ul>
+					<li key="B">B!</li>
+					<li key="D">D</li>
+					<li key="A">A</li>
+				</ul>
+			)}
 		</div>
 	);
 }
