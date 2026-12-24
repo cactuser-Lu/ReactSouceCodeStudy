@@ -17,6 +17,7 @@ import {
 	Update
 } from './fiberFlags';
 import {
+	Fragment,
 	FunctionComponent,
 	HostComponent,
 	HostRoot,
@@ -76,21 +77,19 @@ function commitMutationEffectsOnFiber(finishedWork: FiberNode) {
 const commitDeletion = (childToDelete: FiberNode) => {
 	console.log('执行 Deletion 操作', childToDelete);
 
-	let rootNode: FiberNode | null = null;
+	const hostParent = getHostParent(childToDelete);
+	const rootChildrenToDelete: FiberNode[] = [];
 
 	const umCb = (unmountFiber: FiberNode) => {
 		switch (unmountFiber.tag) {
 			case HostComponent:
-				if (rootNode === null) {
-					rootNode = unmountFiber;
-				}
-				return;
 			case HostText:
-				if (rootNode === null) {
-					rootNode = unmountFiber;
+				// 只删除同一宿主父节点下的顶层 DOM，内部后代会随父节点一起移除。
+				if (getHostParent(unmountFiber) === hostParent) {
+					rootChildrenToDelete.push(unmountFiber);
 				}
 				return;
-
+			case Fragment:
 			case FunctionComponent:
 				return;
 			default:
@@ -100,9 +99,10 @@ const commitDeletion = (childToDelete: FiberNode) => {
 
 	commitNestUnmounts(childToDelete, umCb);
 
-	if (rootNode !== null) {
-		const hostParent = getHostParent(childToDelete) as Container;
-		removeChild((rootNode as FiberNode).stateNode, hostParent);
+	if (hostParent !== null) {
+		for (const node of rootChildrenToDelete) {
+			removeChild(node.stateNode, hostParent);
+		}
 	}
 	childToDelete.return = null;
 	childToDelete.child = null;
@@ -172,8 +172,6 @@ const getHostSibiling = (finishedWork: FiberNode) => {
 			}
 		}
 		if ((node.flags & Placement) === NoFlags) return node.stateNode;
-
-		return null;
 	}
 };
 
@@ -213,10 +211,10 @@ const appendPlacementNodeIntoContainer = (
 	} else {
 		const child = finishedWork.child;
 		if (child !== null) {
-			appendPlacementNodeIntoContainer(child, hostParent);
+			appendPlacementNodeIntoContainer(child, hostParent, before);
 			let sibling = child.sibling;
 			while (sibling !== null) {
-				appendPlacementNodeIntoContainer(sibling, hostParent);
+				appendPlacementNodeIntoContainer(sibling, hostParent, before);
 				sibling = sibling.sibling;
 			}
 		}

@@ -5,7 +5,8 @@ import {
 	HostComponent,
 	HostRoot,
 	HostText,
-	FunctionComponent
+	FunctionComponent,
+	Fragment
 } from './workTags';
 import { reconcileChildFibers, mountChildFibers } from './childFiber';
 import { renderWithHooks } from './fiberHooks';
@@ -18,6 +19,8 @@ export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
 			return updateHostComponent(workInProgress);
 		case FunctionComponent:
 			return updateFunctionComponent(workInProgress);
+		case Fragment:
+			return updateFragment(workInProgress);
 		case HostText:
 			return updateHostText();
 		default:
@@ -43,6 +46,12 @@ function updateHostRoot(workInProgress: FiberNode) {
 function updateHostComponent(workInProgress: FiberNode) {
 	const nextProps = workInProgress.pendingProps;
 	const nextChildren = nextProps.children;
+	reconcileChildren(workInProgress, nextChildren);
+	return workInProgress.child;
+}
+
+function updateFragment(workInProgress: FiberNode) {
+	const nextChildren = workInProgress.pendingProps;
 	reconcileChildren(workInProgress, nextChildren);
 	return workInProgress.child;
 }

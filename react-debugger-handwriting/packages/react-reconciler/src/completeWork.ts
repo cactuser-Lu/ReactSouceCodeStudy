@@ -7,6 +7,7 @@ import {
 } from 'hostConfig';
 import { FiberNode } from './fiber';
 import {
+	Fragment,
 	FunctionComponent,
 	HostComponent,
 	HostRoot,
@@ -47,6 +48,9 @@ export function completeWork(workInProgress: FiberNode) {
 				workInProgress.stateNode = instance;
 			}
 			// 收集更新 flags
+			bubbleProperties(workInProgress);
+			return null;
+		case Fragment:
 			bubbleProperties(workInProgress);
 			return null;
 		default:

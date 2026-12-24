@@ -28,9 +28,81 @@ var element = jsxs(Fragment, {
         jsx("div", {children: "2"})
     ]
 })
+
+//解析流程
+                  源码
+                   <>
+                     <div>1</div>
+                     <div>2</div>
+                   </>
+                    │
+                    ▼
+          @babel/parser（语法解析）
+                    │
+                    ▼
+              JSXFragment（AST）
+                    │
+                    ▼
+       @babel/plugin-transform-react-jsx
+                    │
+          ┌─────────┴─────────┐
+          ▼                   ▼
+    classic 模式          automatic 模式
+          │                   │
+    React.Fragment       import { Fragment }
+          │              from 'react/jsx-runtime'
+          ▼                   ▼
+ React.createElement(     jsxs(
+   React.Fragment,          Fragment,
+   null,                    { children: [...] }
+   ...children            )
+ )
+          │                   │
+          └─────────┬─────────┘
+                    ▼
+             ReactElement
+                    │
+                    ▼
+       type: Symbol.for('react.fragment')
+                    │
+                    ▼
+             Reconciler
+                    │
+                    ▼
+            判断是否为 Fragment
 ```
 
 其中，`<></>` 是 Fragment 的简写，完整的写法是 `<React.Fragment>`。可以看到，在上面的例子中，`element` 是一个 `type` 为 Fragment 的 `ReactElement`，因此，在 Diff 算法中，需要考虑单一节点为 Fragment 的情况。
+注意：所谓的简写，是最终 React 语义上的等价。在 Babel 的 AST 层面，两者是完全不同的语法结构。
+`<></>`的ast是天然的JSXFragment，<React.Fragment></React.Fragment>却是JSXElement：
+
+```ts
+
+<> </>
+    ↓
+JSXFragment
+    ↓
+专门的 Fragment 转换逻辑
+    ↓
+自动导入 Fragment
+
+<React.Fragment> </React.Fragment>
+    ↓
+JSXElement
+    ↓
+普通 JSX 标签转换逻辑
+    ↓
+保留 React.Fragment 表达式
+```
+Babel Parser 将 <></> 解析为框架无关的 JSXFragment AST 节点。随后，@babel/plugin-transform-react-jsx 插件根据 JSX runtime 配置，将其转换为相应的函数调用。在 classic 模式下，通过 pragmaFrag 配置生成 React.Fragment 表达式。在 automatic 模式下，自动从 JSX Runtime 导入 Fragment。运行时再将 Fragment 的真实值作为 type 传给 ReactElement，最后由 Reconciler 识别并处理。
+
+`<></>` 是 JSX 语法层面专门提供的 Fragment 简写，在 AST 中被解析为 `JSXFragment` 节点，而 `<React.Fragment></React.Fragment>` 则被解析为普通的 `JSXElement` 节点，其标签名为 `JSXMemberExpression`。在 **classic 模式**下，编译器会根据 `pragmaFrag` 的默认配置，将 `JSXFragment` 转换为 `React.Fragment` 表达式，而显式写法则直接保留原有的 `React.Fragment` 表达式，因此两者最终都会被编译为 `React.createElement(React.Fragment, null, ...)`，都需要保证当前作用域中存在 `React` 变量。在 **automatic 模式**下，编译器会为简写形式自动从 `react/jsx-runtime` 中导入 `Fragment`，生成 `jsx(Fragment, ...)`，而显式写法仍然保留原有的成员访问表达式，生成 `jsx(React.Fragment, ...)`，因此后者仍需要手动引入 `React`。虽然两种写法的 AST 结构和编译路径有所不同，但最终传入的 `type` 都指向同一个 `Symbol.for('react.fragment')`，对于 Reconciler 而言具有相同的语义。此外，简写形式不支持传递属性，而显式写法可以传递 `key`。
+
+可以把整个机制理解为编译器和运行时之间的一种约定。
+- 编译器负责认识 <>，并生成相应的 JavaScript 调用。
+- React 负责提供 Fragment 的真实值。
+- jsx 或 createElement 负责把这个值记录到 ReactElement 的 type 上。
+- Reconciler 负责解释这个值所代表的渲染行为。
 
 先在 `ReactSymbols.ts` 文件中定义一下 `REACT_FRAGMENT_TYPE`，表示 Fragment 组件：
 
@@ -160,7 +232,7 @@ function reconcileSingleElement(
 					// 处理 Fragment 的情况
 					let props: Props = element.props;
 					if (element.type === REACT_FRAGMENT_TYPE) {
-						props = element.props.children;
+						props = element.props.children;//pendingProps 是当前 Fiber 在本次渲染中需要消费的输入数据，其具体结构由 Fiber 的 tag 决定。
 					}
 					const existing = useFiber(currentFiber, props);
 					existing.return = returnFiber;
@@ -232,7 +304,7 @@ function updateFromMap(
 		switch (element.$$typeof) {
 			case REACT_ELEMENT_TYPE:
 				if (element.type === REACT_FRAGMENT_TYPE) {
-					return updateFragment(returnFiber, before, element, keyToUse, existingChildren);
+					return updateFragment(returnFiber, before, element.props.children, keyToUse, existingChildren);
 				}
 				// 可复用，复用旧的 Fiber 节点
 				if (before && before.type === element.type) {
@@ -390,6 +462,27 @@ export const completeWork = (workInProgress: FiberNode) => {
 ```
 
 ## 13-3 处理 Commit 阶段
+
+**和第 12 章相比，变化在于遍历时记下几个 DOM。** 第 12 章的 `commitNestedUnmounts` 已经会遍历整棵待删除子树，但 `rootHostNode` 只保存遇到的第一个宿主节点。第 13 章把它改成数组 `rootChildrenToDelete`，收集完再逐个调用 `removeChild`。
+
+在 `react-debugger-handwriting` 下运行 `pnpm dev`，打开开发服务器的 [fragment.html](../../react-debugger-handwriting/fragment.html)。[示例源码](../../react-debugger-handwriting/src/FragmentDemo.jsx) 中间的 Fragment 带有 key，点击删除时它作为一个整体进入 `commitDeletion`。
+
+```text
+Fiber 树                         实际 DOM
+ul                               ul
+├─ li 左                         ├─ li 左
+├─ Fragment (key="group")        ├─ li → strong → A
+│  ├─ li → strong → A            ├─ li → strong → B
+│  └─ li → strong → B            └─ li 右
+└─ li 右
+```
+
+| 删除这一个 Fragment | 从 ul 移除的直接子节点 | 页面剩余内容 |
+| --- | --- | --- |
+| 第 12 章 | 只移除 A 所在的 li | 左 B 右 |
+| 第 13 章 | 依次移除 A、B 所在的 li | 左 右 |
+
+在 `commitDeletion` 和 `removeChild` 打断点，一次删除会分别命中 1 次和 2 次。两个 `strong` 随各自的 `li` 一起离开，不需要从 `ul` 再删一次。下文示例用 `sibling` 筛选同级节点，手写调试版比较宿主父节点，这样隔着函数组件或嵌套 Fragment 的 DOM 也能被收集到。
 
 增加了 Fragment 组件之后，在 Commit 阶段也需要做一些边界情况处理。例如删除节点时，需要考虑到 Fragment 组件可能会包含多个子节点，因此在删除节点时需要遍历处理其子节点。
 

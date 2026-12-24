@@ -2,10 +2,11 @@ import { Props, ReactElementType } from 'shared/ReactTypes';
 import {
 	FiberNode,
 	createFiberFromElement,
+	createFiberFromFragment,
 	createWorkInProgress
 } from './fiber';
-import { REACT_ELEMENT_TYPE } from 'shared/ReactSymbols';
-import { HostText } from './workTags';
+import { REACT_ELEMENT_TYPE, REACT_FRAGMENT_TYPE } from 'shared/ReactSymbols';
+import { Fragment, HostComponent, HostText } from './workTags';
 import { ChildDeletion, Placement } from './fiberFlags';
 
 type ExistingChildren = Map<string | number, FiberNode>;
@@ -26,6 +27,10 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		while (currentFiber !== null) {
 			if (currentFiber.key === newChild.key) {
 				if (currentFiber.type === newChild.type) {
+					let props = newChild.props;
+					if (newChild.type === REACT_FRAGMENT_TYPE) {
+						props = newChild.props.children;
+					}
 					const existing = useFiber(currentFiber, newChild.props);
 					existing.return = returnFiber;
 					deleteRemainingChildren(returnFiber, currentFiber.sibling);
@@ -38,7 +43,13 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 				currentFiber = currentFiber.sibling;
 			}
 		}
-		const fiber = createFiberFromElement(newChild);
+		let fiber;
+		if (newChild.type === REACT_FRAGMENT_TYPE) {
+			fiber = createFiberFromFragment(newChild.props.children, newChild.key);
+		} else {
+			fiber = createFiberFromElement(newChild);
+		}
+
 		fiber.return = returnFiber;
 		return fiber;
 	}
@@ -126,37 +137,107 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		returnFiber: FiberNode,
 		existingChildren: ExistingChildren,
 		index: number,
-		element: any
+		newChild: any
 	) {
-		const keyToUse = element.key !== null ? element.key : index.toString();
+		const keyToUse = newChild.key ?? index.toString();
 		const before = existingChildren.get(keyToUse);
 
-		if (typeof element === 'string' || typeof element === 'number') {
-			if (before && before.tag === HostText) {
-				existingChildren.delete(keyToUse);
-				return useFiber(before, { content: element + '' });
-			}
-			return new FiberNode(HostText, { content: element + '' }, null);
+		// 1. 文本节点
+		if (typeof newChild === 'string' || typeof newChild === 'number') {
+			return updateTextNode(before, newChild, keyToUse, existingChildren);
 		}
 
-		if (typeof element === 'object' && element !== null) {
-			switch (element.$$typeof) {
-				case REACT_ELEMENT_TYPE:
-					if (before && before.type === element.type) {
-						existingChildren.delete(keyToUse);
-						return useFiber(before, element.props);
-					}
-					return createFiberFromElement(element);
-				// TODO case REACT_FRAGMENT_TYPE
-				default:
-					break;
-			}
+		// 2. 忽略空节点
+		if (typeof newChild !== 'object' || newChild === null) {
+			return null;
 		}
-		// TODO 数组类型的element，如：<ul>{[<li/>, <li/>]}</ul>
-		if (Array.isArray(element) && __DEV__) {
-			console.warn('还未实现数组类型的child', element);
+		// 3. ReactElement
+		// 	[
+		//     'Hello',             // string
+		//     123,                 // number
+		//     AppElement,          // ReactElement
+		//     FragmentElement,     // ReactElement
+		//     [Item1, Item2],      // Array
+		//     PortalObject,        // ReactPortal
+		//     false,               // boolean
+		//     null                 // null
+		// ]
+		switch (newChild.$$typeof) {
+			case REACT_ELEMENT_TYPE:
+				return updateElement(
+					returnFiber,
+					before,
+					newChild,
+					keyToUse,
+					existingChildren
+				);
+			default:
+				break;
+		}
+
+		// 数组类型的element，如：<ul>{[<li/>, <li/>]}</ul>
+		if (Array.isArray(newChild)) {
+			return updateFragment(
+				returnFiber,
+				before,
+				newChild,
+				keyToUse,
+				existingChildren
+			);
 		}
 		return null;
+	}
+
+	function updateTextNode(
+		before: FiberNode | undefined,
+		content: string | number,
+		key: string,
+		existingChildren: ExistingChildren
+	) {
+		const pendingProps = { content: String(content) };
+		if (before && before.tag === HostText) {
+			existingChildren.delete(key);
+			return useFiber(before, pendingProps);
+		}
+		return new FiberNode(HostText, pendingProps, null);
+	}
+
+	function updateElement(
+		returnFiber: FiberNode,
+		before: FiberNode | undefined,
+		newChild: ReactElementType,
+		key: string,
+		existingChildren: ExistingChildren
+	) {
+		if (newChild.type === REACT_FRAGMENT_TYPE) {
+			return updateFragment(
+				returnFiber,
+				before,
+				newChild.props.children,
+				key,
+				existingChildren
+			);
+		}
+		if (before && before.tag === HostComponent) {
+			existingChildren.delete(key);
+			return useFiber(before, newChild.props);
+		}
+		return createFiberFromElement(newChild);
+	}
+
+	function updateFragment(
+		returnFiber: FiberNode,
+		before: FiberNode | undefined,
+		newChild: any,
+		key: string,
+		existingChildren: ExistingChildren
+	) {
+		if (before && before.tag === Fragment) {
+			existingChildren.delete(key);
+			return useFiber(before, newChild);
+		}
+
+		return createFiberFromFragment(newChild, key);
 	}
 
 	function useFiber(fiber: FiberNode, newProps: Props) {
@@ -194,6 +275,15 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		currentFiber: FiberNode | null,
 		newChild: ReactElementType
 	) {
+		const isUnkeyedTopLevelFragment =
+			typeof newChild === 'object' &&
+			newChild !== null &&
+			newChild.type === REACT_FRAGMENT_TYPE &&
+			newChild.key === null;
+		if (isUnkeyedTopLevelFragment) {
+			newChild = newChild.props.children;
+		}
+
 		if (typeof newChild === 'object' && newChild !== null) {
 			if (Array.isArray(newChild)) {
 				return reconcileChildrenArray(returnFiber, currentFiber, newChild);

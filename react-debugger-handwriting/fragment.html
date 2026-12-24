@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" href="data:," />
+		<title>13-3 · 删除 Fragment</title>
+		<style>
+			body { margin: 0; background: #f4f6f9; color: #182b42; font: 16px/1.6 system-ui, sans-serif; }
+			main { max-width: 680px; margin: 9vh auto; padding: 0 20px; }
+			header { color: #086b60; font: bold 14px monospace; letter-spacing: 1px; }
+			h1 { margin: 10px 0; font-size: clamp(24px, 5vw, 34px); }
+			section { margin: 28px 0; padding: 24px; background: white; border: 1px solid #dbe2ea; border-radius: 16px; }
+			ul { display: flex; gap: 10px; padding: 0; margin: 0 0 24px; list-style: none; }
+			li { flex: 1; padding: 20px 0; text-align: center; background: #e9eef5; border-radius: 10px; }
+			li:has(strong) { background: #ccf4e9; color: #075b51; }
+			button { background: #096b60; color: white; padding: 12px 18px; border: 0; border-radius: 8px; font: inherit; cursor: pointer; }
+			button:hover { background: #064e46; }
+			output { display: block; border-top: 1px solid #dbe2ea; margin-top: 22px; padding-top: 16px; }
+			code { color: #075b51; }
+		</style>
+	</head>
+	<body>
+		<main>
+			<header>13-3 / COMMIT</header>
+			<h1>删除一个 Fragment，会移除几个 DOM？</h1>
+			<p>A 和 B 属于同一个 Fragment。打开 Elements，看看它们和左右两个固定项在 <code>ul</code> 下是什么关系。</p>
+			<section>
+				<div id="root"></div>
+				<output id="changes">初始挂载 · ul 下有 4 个 li</output>
+			</section>
+			<p>在 <code>commitDeletion</code> 和 <code>removeChild</code> 打断点。删除时，前者进入一次，后者进入两次。每个 li 里的 strong 会随父节点一起离开。</p>
+		</main>
+		<script type="module" src="./src/FragmentDemo.jsx"></script>
+	</body>
+</html>
