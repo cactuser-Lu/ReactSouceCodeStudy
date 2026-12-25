@@ -13,7 +13,7 @@ describe('repro: CounterDemo 点击更新', () => {
 		ReactDOMClient = require('react-dom/client');
 	});
 
-	it('count 条件切换文本 + 连续两次 setState', () => {
+	it('count 条件切换文本 + 连续两次 setState', async () => {
 		const container = document.createElement('div');
 		let setCountRef = null;
 		let setTimeRef = null;
@@ -34,6 +34,7 @@ describe('repro: CounterDemo 点击更新', () => {
 		ReactDOMClient.createRoot(container).render(
 			React.createElement(CounterDemo)
 		);
+		await Promise.resolve();
 
 		console.log('mount 后 innerHTML:', container.innerHTML);
 		expect(container.textContent).toBe('-time:100');
@@ -41,12 +42,13 @@ describe('repro: CounterDemo 点击更新', () => {
 		setCountRef(1);
 		console.log('setCount 后 innerHTML:', container.innerHTML);
 		setTimeRef(101);
+		await Promise.resolve();
 		console.log('setTime 后 innerHTML:', container.innerHTML);
 
 		expect(container.textContent).toBe('conut:1');
 	});
 
-	it('通过 jsdom click 走真实事件链路', () => {
+	it('通过 jsdom click 走真实事件链路', async () => {
 		const container = document.createElement('div');
 		document.body.appendChild(container);
 
@@ -69,11 +71,13 @@ describe('repro: CounterDemo 点击更新', () => {
 		ReactDOMClient.createRoot(container).render(
 			React.createElement(CounterDemo)
 		);
+		await Promise.resolve();
 		expect(container.textContent).toBe('-time:100');
 
-		const box = container.querySelector('#box');
+		const box = container.firstElementChild;
 		const clickEvent = new Event('click', { bubbles: true });
 		box.dispatchEvent(clickEvent);
+		await Promise.resolve();
 
 		console.log('click 后 innerHTML:', container.innerHTML);
 		expect(container.textContent).toBe('conut:1');

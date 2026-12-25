@@ -10,12 +10,14 @@ import {
 } from './updateQueue';
 import { Action } from 'shared/ReactTypes';
 import { scheduleUpdateOnFiber } from './workLoop';
+import { Lane, NoLane, requestUpdateLanes } from './fiberLanes';
 
 let currentRenderingFiber: FiberNode | null = null;
 
 let workInProgressHook: Hook | null = null;
 let currentHook: Hook | null = null;
 const { currentDispatcher } = internals;
+let currentRenderLane: Lane = NoLane;
 
 export interface Hook {
 	memoizedState: any;
@@ -23,8 +25,9 @@ export interface Hook {
 	next: any;
 }
 
-export function renderWithHooks(workInProgress: FiberNode) {
+export function renderWithHooks(workInProgress: FiberNode, renderLane: Lane) {
 	currentRenderingFiber = workInProgress;
+	currentRenderLane = renderLane;
 	workInProgress.memoizedState = null;
 
 	const current = workInProgress.alternate;
@@ -42,6 +45,7 @@ export function renderWithHooks(workInProgress: FiberNode) {
 	currentRenderingFiber = null;
 	workInProgressHook = null;
 	currentHook = null;
+	currentRenderLane = NoLane;
 
 	return child;
 }
@@ -77,7 +81,7 @@ function mountWorkInProgressHook(): Hook {
 }
 
 function mountState<State>(
-	initialState: () => State | State
+	initialState: State | (() => State)
 ): [State, Dispatch<State>] {
 	const hook = mountWorkInProgressHook();
 
@@ -94,9 +98,10 @@ function mountState<State>(
 	const queue = createUpdateQueue<State>();
 	hook.queue = queue;
 
-	// @ts-ignore
-	const dispatch = dispatchSetState.bind(null, currentRenderingFiber, queue);
-	// @ts-ignore
+	const fiber = currentRenderingFiber;
+	if (fiber === null) throw new Error('Hooks 只能在函数组件中执行');
+
+	const dispatch: Dispatch<State> = action => dispatchSetState(fiber, queue, action);
 	queue.dispatch = dispatch;
 
 	return [memoizedState, dispatch];
@@ -109,14 +114,19 @@ function updateState<State>(): [State, Dispatch<State>] {
 
 	const queue = hook.queue as UpdateQueue<State>;
 	const pending = queue.shared.pending;
-	queue.shared.pending = null; 
+	queue.shared.pending = null;
 
 	if (pending !== null) {
-		const { memoizedState } = processUpdateQueue(hook.memoizedState, pending);
+		const { memoizedState } = processUpdateQueue(
+			hook.memoizedState,
+			pending,
+			currentRenderLane
+		);
 		hook.memoizedState = memoizedState;
 	}
 
-	return [hook.memoizedState, queue.dispatch as Dispatch<State>];
+	if (queue.dispatch === null) throw new Error('挂载时未保存 dispatch');
+	return [hook.memoizedState, queue.dispatch];
 }
 
 function updateWorkInProgressHook(): Hook {
@@ -167,7 +177,8 @@ function dispatchSetState<State>(
 	updateQueue: UpdateQueue<State>,
 	action: Action<State>
 ) {
-	const update = createUpdate(action);
+	const lane = requestUpdateLanes();
+	const update = createUpdate(action, lane);
 	enqueueUpdate(updateQueue, update);
-	scheduleUpdateOnFiber(fiber);
+	scheduleUpdateOnFiber(fiber, lane);
 }

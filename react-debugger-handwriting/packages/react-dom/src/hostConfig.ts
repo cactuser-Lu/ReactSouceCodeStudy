@@ -79,3 +79,13 @@ export const removeChild = (
 ) => {
 	container.removeChild(child);
 };
+
+export function scheduleMicroTask(callback: () => void) {
+	if (typeof queueMicrotask === 'function') {
+		queueMicrotask(callback);
+	} else if (typeof Promise === 'function') {
+		void Promise.resolve().then(callback);
+	} else {
+		setTimeout(callback, 0);
+	}
+}

@@ -14,7 +14,7 @@ describe('useState', () => {
 		ReactDOMClient = require('react-dom/client');
 	});
 
-	it('函数组件渲染并使用 useState 的初始值', () => {
+	it('函数组件渲染并使用 useState 的初始值', async () => {
 		const container = document.createElement('div');
 
 		function Counter() {
@@ -23,11 +23,12 @@ describe('useState', () => {
 		}
 
 		ReactDOMClient.createRoot(container).render(React.createElement(Counter));
+		await Promise.resolve();
 
 		expect(container.innerHTML).toContain('count: 0');
 	});
 
-	it('惰性初始化：initialState 为函数时取返回值', () => {
+	it('惰性初始化：initialState 为函数时取返回值', async () => {
 		const container = document.createElement('div');
 		let initCalls = 0;
 
@@ -40,12 +41,13 @@ describe('useState', () => {
 		}
 
 		ReactDOMClient.createRoot(container).render(React.createElement(Counter));
+		await Promise.resolve();
 
 		expect(container.innerHTML).toContain('count: 42');
 		expect(initCalls).toBe(1);
 	});
 
-	it('多个 useState 相互独立', () => {
+	it('多个 useState 相互独立', async () => {
 		const container = document.createElement('div');
 
 		function Demo() {
@@ -59,11 +61,12 @@ describe('useState', () => {
 		}
 
 		ReactDOMClient.createRoot(container).render(React.createElement(Demo));
+		await Promise.resolve();
 
 		expect(container.innerHTML).toContain('1-lzk');
 	});
 
-	it('Hook 以链表形式挂在 fiber.memoizedState 上', () => {
+	it('Hook 以链表形式挂在 fiber.memoizedState 上', async () => {
 		const container = document.createElement('div');
 
 		function Demo() {
@@ -73,10 +76,11 @@ describe('useState', () => {
 		}
 
 		ReactDOMClient.createRoot(container).render(React.createElement(Demo));
+		await Promise.resolve();
 		expect(container.innerHTML).toContain('ok');
 	});
 
-	it('连续更新时复用同一个文本节点', () => {
+	it('连续更新时复用同一个文本节点', async () => {
 		const container = document.createElement('div');
 		let setCountRef = null;
 
@@ -87,15 +91,17 @@ describe('useState', () => {
 		}
 
 		ReactDOMClient.createRoot(container).render(React.createElement(Counter));
+		await Promise.resolve();
 
 		const text = container.firstChild.firstChild;
 		setCountRef(1);
 		setCountRef(2);
+		await Promise.resolve();
 		expect(container.firstChild.firstChild).toBe(text);
 		expect(container.textContent).toBe('count: 2');
 	});
 
-	it('renderIntoDocument 工具可以渲染组件', () => {
+	it('renderIntoDocument 工具可以渲染组件', async () => {
 		const ReactTestUtils = require('react-dom/test-utils');
 
 		function Demo() {
@@ -104,5 +110,46 @@ describe('useState', () => {
 		}
 
 		ReactTestUtils.renderIntoDocument(React.createElement(Demo));
+		await Promise.resolve();
+	});
+
+	it('CounterDemo 每次点击将同一个状态快照加一', async () => {
+		const { CounterDemo } = require('../../../src/CounterDemo');
+		const container = document.createElement('div');
+		ReactDOMClient.createRoot(container).render(React.createElement(CounterDemo));
+		await Promise.resolve();
+		expect(container.textContent).toBe('0');
+		for (const expected of ['1', '2']) {
+			container.firstChild.click();
+			await Promise.resolve();
+			expect(container.textContent).toBe(expected);
+		}
+	});
+
+	it('连续两次点击，每次合并三个函数式更新并只渲染一次', async () => {
+		const container = document.createElement('div');
+		const renders = [];
+		function Counter() {
+			const [count, setCount] = React.useState(0);
+			renders.push(count);
+			function onClick() {
+				setCount(c => c + 1);
+				setCount(c => c + 1);
+				setCount(c => c + 1);
+			}
+			return React.createElement('button', { onClick }, count);
+		}
+
+		ReactDOMClient.createRoot(container).render(React.createElement(Counter));
+		await Promise.resolve();
+		expect(container.textContent).toBe('0');
+		container.firstChild.click();
+		expect(container.textContent).toBe('0');
+		await Promise.resolve();
+		expect(container.textContent).toBe('3');
+		container.firstChild.click();
+		await Promise.resolve();
+		expect(container.textContent).toBe('6');
+		expect(renders).toEqual([0, 3, 6]);
 	});
 });

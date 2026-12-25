@@ -1,22 +1,27 @@
 // weak-react\packages\react-reconciler\src\updateQueue.ts
 
 import { Action } from 'shared/ReactTypes';
-import { Update } from './fiberFlags';
+import type { Dispatch } from 'react/src/currentDispatcher';
+import { Lane } from './fiberLanes';
 
 export interface Update<State> {
 	action: Action<State>;
 	next: Update<any> | null;
+	lane: Lane;
 }
 
 export interface UpdateQueue<State> {
 	shared: {
 		pending: Update<State> | null;
 	};
-	dispatch: null;
+	dispatch: Dispatch<State> | null;
 }
 
-export const createUpdate = <State>(action: Action<State>): Update<State> => {
-	return { action, next: null };
+export const createUpdate = <State>(
+	action: Action<State>,
+	lane: Lane
+): Update<State> => {
+	return { action, next: null, lane };
 };
 
 export const createUpdateQueue = <State>(): UpdateQueue<State> => {
@@ -46,19 +51,29 @@ export const enqueueUpdate = <State>(
 
 export const processUpdateQueue = <State>(
 	baseState: State,
-	pendingUpdate: Update<State> | null
+	pendingUpdate: Update<State> | null,
+	renderLane: Lane
 ): { memoizedState: State } => {
 	const result: ReturnType<typeof processUpdateQueue<State>> = {
 		memoizedState: baseState
 	};
 
 	if (pendingUpdate !== null) {
-		const action = pendingUpdate.action;
-		if (action instanceof Function) {
-			result.memoizedState = action(baseState);
-		} else {
-			result.memoizedState = action;
-		}
+		const first = pendingUpdate.next;
+		let pending = first as Update<any>;
+		do {
+			if (pending.lane === renderLane) {
+				const action = pending.action;
+				if (action instanceof Function) {
+					result.memoizedState = action(result.memoizedState);
+				} else {
+					result.memoizedState = action;
+				}
+			} else {
+				console.warn('renderLane not done');
+			}
+			pending = pending?.next as Update<any>;
+		} while (pending !== first);
 	}
 
 	return result;

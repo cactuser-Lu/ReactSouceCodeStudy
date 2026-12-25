@@ -7,9 +7,4 @@ import { MutiDemo } from './MutiDemo';
 const container = document.getElementById('root');
 const root = createRoot(container);
 
-root.render(
-	<div key="A">
-		<div>1</div>
-		<div>2</div>
-	</div>
-);
+root.render(<CounterDemo />);

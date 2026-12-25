@@ -10,15 +10,19 @@ import {
 } from './workTags';
 import { reconcileChildFibers, mountChildFibers } from './childFiber';
 import { renderWithHooks } from './fiberHooks';
+import { Lane, requestUpdateLanes } from './fiberLanes';
 
-export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
+export const beginWork = (
+	workInProgress: FiberNode,
+	renderLane: Lane
+): FiberNode | null => {
 	switch (workInProgress.tag) {
 		case HostRoot:
-			return updateHostRoot(workInProgress);
+			return updateHostRoot(workInProgress, renderLane);
 		case HostComponent:
 			return updateHostComponent(workInProgress);
 		case FunctionComponent:
-			return updateFunctionComponent(workInProgress);
+			return updateFunctionComponent(workInProgress, renderLane);
 		case Fragment:
 			return updateFragment(workInProgress);
 		case HostText:
@@ -28,14 +32,14 @@ export const beginWork = (workInProgress: FiberNode): FiberNode | null => {
 	}
 };
 
-function updateHostRoot(workInProgress: FiberNode) {
+function updateHostRoot(workInProgress: FiberNode, renderLane: Lane) {
 	const baseState = workInProgress.memoizedState;
 	const updateQueue = workInProgress.updateQueue as UpdateQueue<Element>;
 	const pending = updateQueue.shared.pending;
 
 	updateQueue.shared.pending = null;
 
-	const { memoizedState } = processUpdateQueue(baseState, pending);
+	const { memoizedState } = processUpdateQueue(baseState, pending, renderLane);
 	workInProgress.memoizedState = memoizedState;
 
 	const nextChildren = memoizedState;
@@ -56,8 +60,8 @@ function updateFragment(workInProgress: FiberNode) {
 	return workInProgress.child;
 }
 
-function updateFunctionComponent(workInProgress: FiberNode) {
-	const nextChildren = renderWithHooks(workInProgress);
+function updateFunctionComponent(workInProgress: FiberNode, renderLane: Lane) {
+	const nextChildren = renderWithHooks(workInProgress, renderLane);
 	reconcileChildren(workInProgress, nextChildren);
 	return workInProgress.child;
 }
