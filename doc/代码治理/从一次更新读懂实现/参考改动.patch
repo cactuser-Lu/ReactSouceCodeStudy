@@ -1,0 +1,278 @@
+--- a/packages/react/src/jsx.ts
++++ b/packages/react/src/jsx.ts
+@@ -53,8 +53,8 @@
+ 	return ReactElement(type, key, ref, props);
+ }
+ 
+-export const jsxDEV = (type: ElementType, config: any) => {
+-	let key: Key = null;
++export const jsxDEV = (type: ElementType, config: any, maybeKey?: Key) => {
++	let key: Key = maybeKey === undefined ? null : '' + maybeKey;
+ 	let ref: Ref = null;
+ 	const props: Props = {};
+ 	for (const prop in config) {
+--- a/packages/react-reconciler/src/childFiber.ts
++++ b/packages/react-reconciler/src/childFiber.ts
+@@ -6,7 +6,7 @@
+ 	createWorkInProgress
+ } from './fiber';
+ import { REACT_ELEMENT_TYPE, REACT_FRAGMENT_TYPE } from 'shared/ReactSymbols';
+-import { Fragment, HostComponent, HostText } from './workTags';
++import { Fragment, HostText } from './workTags';
+ import { ChildDeletion, Placement } from './fiberFlags';
+ 
+ type ExistingChildren = Map<string | number, FiberNode>;
+@@ -26,12 +26,13 @@
+ 	) {
+ 		while (currentFiber !== null) {
+ 			if (currentFiber.key === newChild.key) {
+-				if (currentFiber.type === newChild.type) {
++				const isFragment = newChild.type === REACT_FRAGMENT_TYPE;
++				if (isFragment ? currentFiber.tag === Fragment : currentFiber.type === newChild.type) {
+ 					let props = newChild.props;
+ 					if (newChild.type === REACT_FRAGMENT_TYPE) {
+ 						props = newChild.props.children;
+ 					}
+-					const existing = useFiber(currentFiber, newChild.props);
++					const existing = useFiber(currentFiber, props);
+ 					existing.return = returnFiber;
+ 					deleteRemainingChildren(returnFiber, currentFiber.sibling);
+ 					return existing;
+@@ -90,7 +91,7 @@
+ 		let current = currentFiber;
+ 		while (current !== null) {
+ 			const keyToUse =
+-				current.key !== null ? current.key : current.index.toString();
++				current.key !== null ? current.key : current.index;
+ 			existingChildren.set(keyToUse, current);
+ 			current = current.sibling;
+ 		}
+@@ -139,7 +140,8 @@
+ 		index: number,
+ 		newChild: any
+ 	) {
+-		const keyToUse = newChild.key ?? index.toString();
++		if (newChild == null) return null;
++		const keyToUse = newChild.key ?? index;
+ 		const before = existingChildren.get(keyToUse);
+ 
+ 		// 1. 文本节点
+@@ -191,7 +193,7 @@
+ 	function updateTextNode(
+ 		before: FiberNode | undefined,
+ 		content: string | number,
+-		key: string,
++		key: string | number,
+ 		existingChildren: ExistingChildren
+ 	) {
+ 		const pendingProps = { content: String(content) };
+@@ -206,7 +208,7 @@
+ 		returnFiber: FiberNode,
+ 		before: FiberNode | undefined,
+ 		newChild: ReactElementType,
+-		key: string,
++		key: string | number,
+ 		existingChildren: ExistingChildren
+ 	) {
+ 		if (newChild.type === REACT_FRAGMENT_TYPE) {
+@@ -218,7 +220,7 @@
+ 				existingChildren
+ 			);
+ 		}
+-		if (before && before.tag === HostComponent) {
++		if (before && before.type === newChild.type) {
+ 			existingChildren.delete(key);
+ 			return useFiber(before, newChild.props);
+ 		}
+@@ -229,7 +231,7 @@
+ 		returnFiber: FiberNode,
+ 		before: FiberNode | undefined,
+ 		newChild: any,
+-		key: string,
++		key: string | number,
+ 		existingChildren: ExistingChildren
+ 	) {
+ 		if (before && before.tag === Fragment) {
+@@ -237,7 +239,7 @@
+ 			return useFiber(before, newChild);
+ 		}
+ 
+-		return createFiberFromFragment(newChild, key);
++		return createFiberFromFragment(newChild, typeof key === 'number' ? null : key);
+ 	}
+ 
+ 	function useFiber(fiber: FiberNode, newProps: Props) {
+@@ -302,14 +304,6 @@
+ 			}
+ 		}
+ 
+-		// 多个 Element 节点
+-		if (Array.isArray(newChild)) {
+-			// TODO: 暂时不处理
+-			if (__DEV__) {
+-				console.warn('未实现的 reconcile 类型', newChild);
+-			}
+-		}
+-
+ 		// 文本节点
+ 		if (typeof newChild === 'string' || typeof newChild === 'number') {
+ 			return placeSingleChild(
+@@ -317,8 +311,7 @@
+ 			);
+ 		}
+ 
+-		console.warn('未实现的 reconcile 类型', newChild);
+-
++		deleteRemainingChildren(returnFiber, currentFiber);
+ 		return null;
+ 	};
+ }
+--- a/packages/react-reconciler/src/commitWork.ts
++++ b/packages/react-reconciler/src/commitWork.ts
+@@ -150,8 +150,8 @@
+ 			const parent = node.return;
+ 			if (
+ 				parent === null ||
+-				node.tag === HostComponent ||
+-				node.tag === HostText
++				parent.tag === HostComponent ||
++				parent.tag === HostRoot
+ 			) {
+ 				return null;
+ 			}
+--- a/packages/react-dom/src/root.ts
++++ b/packages/react-dom/src/root.ts
+@@ -8,9 +8,9 @@
+ 
+ export function createRoot(container: Container) {
+ 	const root = createContainer(container);
++	initEvent(container, 'click');
+ 	return {
+ 		render(element: ReactElementType) {
+-			initEvent(container, 'click');
+ 			return updateContainer(element, root);
+ 		}
+ 	};
+--- a/packages/react-dom/src/SyntheticEvent.ts
++++ b/packages/react-dom/src/SyntheticEvent.ts
+@@ -5,14 +5,21 @@
+ 
+ const validEventTypeList = ['click'];
+ 
+-type EventCallback = (e: Event) => void;
++type EventCallback = (e: SyntheticEvent) => void;
++type Listener = { cb: EventCallback; node: DOMElement };
+ 
+ interface Paths {
+-	capture: EventCallback[];
+-	bubble: EventCallback[];
++	capture: Listener[];
++	bubble: Listener[];
+ }
+ 
+-interface SyntheticEvent extends Event {
++interface SyntheticEvent {
++	nativeEvent: Event;
++	target: EventTarget | null;
++	currentTarget: DOMElement | null;
++	type: string;
++	preventDefault(): void;
++	stopPropagation(): void;
+ 	__stopPropagation: boolean;
+ }
+ 
+@@ -27,6 +34,7 @@
+ export function initEvent(_container: Container, _eventType: string): void {
+ 	if (!validEventTypeList.includes(_eventType)) {
+ 		console.warn('不支持这个事件', _eventType);
++		return;
+ 	}
+ 	_container.addEventListener(_eventType, (e: Event) => {
+ 		dispatchEvent(_container, _eventType, e);
+@@ -71,9 +79,10 @@
+ 			const cbNameList = getEventCallbackNameFromEventType(eventType);
+ 			cbNameList?.forEach((cbName, i) => {
+ 				const cb = elementProps[cbName];
+-				if (cb) {
+-					if (i === 0) paths.capture.unshift(cb);
+-					else paths.bubble.push(cb);
++				if (typeof cb === 'function') {
++					const listener = { cb, node: targetElement };
++					if (i === 0) paths.capture.unshift(listener);
++					else paths.bubble.push(listener);
+ 				}
+ 			});
+ 		}
+@@ -89,24 +98,34 @@
+ }
+ 
+ function createSyntheticEvent(e: Event) {
+-	const syntheticEvent = e as SyntheticEvent;
+-	const originStopPropagation = e.stopPropagation;
+-	syntheticEvent.__stopPropagation = false;
+-	syntheticEvent.stopPropagation = () => {
+-		syntheticEvent.__stopPropagation = true;
+-		originStopPropagation.call(e);
++	const syntheticEvent: SyntheticEvent = {
++		nativeEvent: e,
++		target: e.target,
++		currentTarget: null,
++		type: e.type,
++		preventDefault: () => e.preventDefault(),
++		__stopPropagation: false,
++		stopPropagation() {
++			syntheticEvent.__stopPropagation = true;
++			e.stopPropagation();
++		}
+ 	};
+ 
+ 	return syntheticEvent;
+ }
+ 
+ function triggerEventFlow(
+-	paths: EventCallback[],
++	paths: Listener[],
+ 	syntheticEvent: SyntheticEvent
+ ) {
+ 	for (let i = 0; i < paths.length; i++) {
+-		const cb = paths[i];
+-		cb.call(null, syntheticEvent);
++		const { cb, node } = paths[i];
++		syntheticEvent.currentTarget = node;
++		try {
++			cb.call(null, syntheticEvent);
++		} finally {
++			syntheticEvent.currentTarget = null;
++		}
+ 
+ 		if (syntheticEvent.__stopPropagation) {
+ 			break;
+--- a/packages/react-reconciler/src/fiberHooks.ts
++++ b/packages/react-reconciler/src/fiberHooks.ts
+@@ -40,14 +40,18 @@
+ 
+ 	const Component = workInProgress.type;
+ 	const nextProps = workInProgress.pendingProps;
+-	const child = Component(nextProps);
+-
+-	currentRenderingFiber = null;
+-	workInProgressHook = null;
+-	currentHook = null;
+-	currentRenderLane = NoLane;
+-
+-	return child;
++	try {
++		const child = Component(nextProps);
++		const remaining = currentHook === null ? current?.memoizedState : currentHook.next;
++		if (remaining != null) throw new Error('本次执行的 Hooks 比上次少');
++		return child;
++	} finally {
++		currentRenderingFiber = null;
++		workInProgressHook = null;
++		currentHook = null;
++		currentRenderLane = NoLane;
++		currentDispatcher.current = null;
++	}
+ }
+ 
+ const HooksDispatcherOnUpdate: Dispatcher = {
