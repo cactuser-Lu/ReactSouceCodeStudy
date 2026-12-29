@@ -72,10 +72,10 @@ export const processUpdateQueue = <State>(
 		do {
 			const updateLane = pending.lane;
 			if (updateLane === renderLane) {
-				const action = pendingUpdate.action;
+				const action = pending.action;
 				if (action instanceof Function) {
-					// 若 action 是回调函数：(baseState = 1, update = (i) => 5i)) => memoizedState = 5
-					result.memoizedState = action(baseState);
+					// 按入队顺序累积，每一步都读取上一步的结果。
+					result.memoizedState = action(result.memoizedState);
 				} else {
 					// 若 action 是状态值：(baseState = 1, update = 2) => memoizedState = 2
 					result.memoizedState = action;

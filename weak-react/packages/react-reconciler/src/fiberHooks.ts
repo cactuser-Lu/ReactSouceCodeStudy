@@ -72,16 +72,16 @@ export function renderWithHooks(workInProgress: FiberNode, lane: Lane) {
 	// 函数保存在 type 字段中
 	const Component = workInProgress.type;
 	const props = workInProgress.pendingProps;
-	// 执行函数
-	const children = Component(props);
-
-	// 重置全局变量
-	currentlyRenderingFiber = null;
-	workInProgressHook = null;
-	currentHook = null;
-	renderLane = NoLane;
-
-	return children;
+	try {
+		return Component(props);
+	} finally {
+		// 组件抛错时也要归还上下文，避免下一个组件接到这条 Hook 链上。
+		currentDispatcher.current = null;
+		currentlyRenderingFiber = null;
+		workInProgressHook = null;
+		currentHook = null;
+		renderLane = NoLane;
+	}
 }
 
 const HooksDispatcherOnMount: Dispatcher = {

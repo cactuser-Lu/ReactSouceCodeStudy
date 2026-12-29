@@ -20,6 +20,7 @@ import {
 	Update
 } from './fiberFlags';
 import {
+	Fragment,
 	FunctionComponent,
 	HostComponent,
 	HostRoot,
@@ -223,18 +224,21 @@ const commitDeletion = (childToDelete: FiberNode, root: FiberRootNode) => {
 		console.log('执行 Deletion 操作', childToDelete);
 	}
 
-	// 子树的根节点
+	const hostParent = getHostParent(childToDelete);
 	const rootChildrenToDelete: FiberNode[] = [];
 
 	// 递归遍历子树
 	commitNestedUnmounts(childToDelete, (unmountFiber) => {
 		switch (unmountFiber.tag) {
 			case HostComponent:
-				recordChildrenToDelete(rootChildrenToDelete, unmountFiber);
-				// TODO 解绑ref
-				return;
 			case HostText:
-				recordChildrenToDelete(rootChildrenToDelete, unmountFiber);
+				// 同一个宿主父节点下的 DOM 可能分属不同的函数组件。
+				// 内部后代会随其父 DOM 一起移除。
+				if (getHostParent(unmountFiber) === hostParent) {
+					rootChildrenToDelete.push(unmountFiber);
+				}
+				return;
+			case Fragment:
 				return;
 			case FunctionComponent: {
 				const lastEffect = getLastEffect(unmountFiber);
@@ -252,14 +256,16 @@ const commitDeletion = (childToDelete: FiberNode, root: FiberRootNode) => {
 	});
 
 	// 移除 rootChildrenToDelete 的DOM
-	if (rootChildrenToDelete.length !== 0) {
-		// 找到待删除子树的根节点的 parent DOM
-		const hostParent = getHostParent(childToDelete) as Container;
+	if (hostParent !== null) {
 		rootChildrenToDelete.forEach((node) => {
 			removeChild(node.stateNode, hostParent);
 		});
 	}
 
+	// setter 捕获的是挂载时的 Fiber，可能位于 alternate 一侧。
+	if (childToDelete.alternate !== null) {
+		childToDelete.alternate.return = null;
+	}
 	childToDelete.return = null;
 	childToDelete.child = null;
 };
@@ -290,25 +296,6 @@ const commitNestedUnmounts = (
 		}
 		node.sibling.return = node.return;
 		node = node.sibling;
-	}
-};
-
-// 记录需要删除的子节点
-const recordChildrenToDelete = (
-	childrenToDelete: FiberNode[],
-	unmountFiber: FiberNode
-) => {
-	const lastOne = childrenToDelete[childrenToDelete.length - 1];
-	if (!lastOne) {
-		childrenToDelete.push(unmountFiber);
-	} else {
-		let node = lastOne.sibling;
-		while (node !== null) {
-			if (unmountFiber === node) {
-				childrenToDelete.push(unmountFiber);
-			}
-			node = node.sibling;
-		}
 	}
 };
 

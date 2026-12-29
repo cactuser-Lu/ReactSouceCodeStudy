@@ -47,15 +47,13 @@ function renderRoot(root: FiberRootNode, lane: Lane) {
 
 	// 初始化 workInProgress 变量
 	prepareFreshStack(root, lane);
-	do {
-		try {
-			workLoop();
-			break;
-		} catch (e) {
-			console.warn('workLoop发生错误：', e);
-			workInProgress = null;
-		}
-	} while (true);
+	try {
+		workLoop();
+	} finally {
+		// 抛错时跳过后面的提交，不能把未完成的树切换为 current。
+		workInProgress = null;
+		workInProgressRenderLane = NoLane;
+	}
 
 	// 创建根 Fiber 树的 Root Fiber
 	const finishedWork = root.current.alternate;
@@ -170,13 +168,14 @@ function completeUnitOfWork(fiber: FiberNode) {
 // 调度功能
 export function scheduleUpdateOnFiber(fiber: FiberNode, lane: Lane) {
 	const root = markUpdateFromFiberToRoot(fiber);
+	if (root === null) return;
 	// 渲染根节点(包含合成优先级、根据优先级进行更新的操作)
 	markRootUpdated(root, lane);
 	ensureRootIsScheduled(root);
 }
 
 // 指从当前 fiber 节点开始，向上查找到根节点，然后从根节点开始 render 流程
-function markUpdateFromFiberToRoot(fiber: FiberNode) {
+function markUpdateFromFiberToRoot(fiber: FiberNode): FiberRootNode | null {
 	let node = fiber;
 	while (node.return !== null) {
 		node = node.return;
