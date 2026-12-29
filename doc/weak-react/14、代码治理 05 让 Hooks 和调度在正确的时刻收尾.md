@@ -1,213 +1,170 @@
-# 代码治理 05｜让 Hooks 和调度在正确的时刻收尾
+# 代码治理 05　组件执行完了，哪些数据要清理？
 
-[第 8 章](8、实现%20useState.md)用几个模块变量，让没有显式参数的 `useState` 知道当前服务哪个组件。[第 14 章](14、实现同步调度流程.md)又加了一条当前 lane。便利的代价是每次离开组件时都要归还这些变量。先把“当前”分成三种长度不同的时间。
+点击「标记完成」时，`TaskRow` 已经执行完很久了，为什么还可以调用 `setCompleted`？如果把这一行删掉，之前保存的 `setCompleted` 还能用吗？
 
-| 时间范围 | 对应数据 | 由谁结束 |
-| --- | --- | --- |
-| 一次组件函数执行 | 当前 Fiber、两个 Hook 游标、Dispatcher、render lane | `renderWithHooks` 正常返回或抛错 |
-| 从挂载到卸载 | Hook 队列、稳定的 dispatch、它捕获的 Fiber | Commit 断开被删子树通向根的路径 |
-| 从有待处理工作到刷新完成 | 根上的 `callbackPriority`、全局同步任务队列 | 根回调与 `flushSyncCallback` 分别处理 |
-
-以下实验使用[公共开头](14、代码治理%2000%20导读与实验台.md)。先跳过异常，看看一个完全成功的更新会留下什么。
-
-## 1. 渲染结束后，谁还在处理 useState 调用
-
-```js
-test('H2 更新结束后从统一入口拒绝组件外调用', () => {
-  const { show } = scene()
-  function Demo() {
-    const [n] = React.useState(1)
-    return h('p', null, n)
-  }
-  show(h(Demo))
-  show(h(Demo))
-  expect(() => React.useState(0)).toThrow('Hook 只能在函数组件执行')
-})
-```
-
-组件外调用 Hook 本来就不允许。H2 希望违反约定时，由 [resolveDispatcher](../../react-debugger-handwriting/packages/react/src/currentDispatcher.ts) 给出明确提示。改前实际抛出读取 `null.alternate` 的 TypeError。只写 `toThrow()` 会把这两种结果都算通过。
-
-调试时在第二次 `show` 返回后看两处。`currentRenderingFiber` 已清空，`currentDispatcher.current` 仍指向 `HooksDispatcherOnUpdate`。于是非法调用穿过了公共入口，一直走到 `updateWorkInProgressHook`。这里的 `as FiberNode` 不能把运行时的 null 变成 Fiber。
-
-## 2. A 的错误为什么出现在 B 的第二次渲染
-
-```js
-test('H1 A 抛错，B 的第一个 Hook 仍属于 B', () => {
-  const a = scene(), b = scene()
-  function Bad() {
-    React.useState(9)
-    throw new Error('A failed')
-  }
-  let inc
-  function Good() {
-    const [n, set] = React.useState(0)
-    inc = () => set(x => x + 1)
-    return h('p', null, n)
-  }
-  a.root.render(h(Bad))
-  b.root.render(h(Good))
-  expect(flush).toThrow('A failed')
-  flush()
-  expect(b.box.textContent).toBe('0')
-  inc()
-  flush()
-  expect(b.box.textContent).toBe('1')
-})
-```
-
-B 的两次执行都只有一个 Hook。改前第一次能显示 0，第二次却抛出“Hooks 比上次执行多”。先别去 Good 里找条件调用，把断点放在 [mountWorkInProgressHook](../../react-debugger-handwriting/packages/react-reconciler/src/fiberHooks.ts) 的 `workInProgressHook === null`。
+回答这两个问题，先分清两个时机。
 
 ```text
-A 调用 useState(9)       A.memoizedState ─► Hook A
-                                           ▲
-                        workInProgressHook ┘
-A 抛错                  函数末尾的清理没有执行
-
-B 调用 useState(0)       A.memoizedState ─► Hook A ─► Hook B
-                        B.memoizedState ─► null         ▲
-                        workInProgressHook ─────────────┘
-
-B 更新                  读取 B.alternate.memoizedState，发现没有第一个 Hook
+执行 TaskRow()            点击「标记完成」           删除这一行
+├─────────────┤                 ↓                       ↓
+  Hook 游标只在本次执行中使用
+├──────────────────────────────────────────────────────┤
+  setter 在组件挂载期间可以反复调用
 ```
 
-挂载逻辑靠“游标为空”识别该组件的第一个 Hook。第一次 B 仍能拿到局部变量里的 0，链表却接到了 A 后面。这就是为什么只检查 B 首屏会漏掉问题。
+所以要分两步处理。函数执行完，清理这一次渲染用的临时变量。组件卸载时，再断开旧 Fiber 通向根节点的路径。
 
-### 只在拥有上下文的地方收尾
+## 05-1　函数返回以后，谁还在处理 useState？
 
-用下面的版本替换 [fiberHooks.ts](../../react-debugger-handwriting/packages/react-reconciler/src/fiberHooks.ts) 的 `renderWithHooks`。保留文件原有的变量名和两张 Dispatcher 表。与第 14 章 14-4 对照，尤其留意保存旧值的时机。
+回到 [第 8 章](./8、实现%20useState.md) 的 [fiberHooks.ts](../../react-debugger-handwriting/packages/react-reconciler/src/fiberHooks.ts)。每次进入 `renderWithHooks`，我们都会给下面几个变量赋值。
 
-```ts
-export function renderWithHooks(workInProgress: FiberNode, renderLane: Lane) {
-  const previous = currentDispatcher.current
-  currentRenderingFiber = workInProgress
-  currentRenderLane = renderLane
-  workInProgress.memoizedState = null
-  currentDispatcher.current = workInProgress.alternate === null
-    ? HooksDispatcherOnMount
-    : HooksDispatcherOnUpdate
+| 变量 | 在本次执行中的作用 |
+| --- | --- |
+| `currentRenderingFiber` | 当前正在执行哪个组件 |
+| `workInProgressHook` | 新链表已经建到了哪里 |
+| `currentHook` | 旧链表读到了哪里 |
+| `currentDispatcher.current` | 走挂载还是更新的 Hook 实现 |
+| `currentRenderLane` | 本轮消费哪种优先级的更新 |
 
-  try {
-    const Component = workInProgress.type
-    return Component(workInProgress.pendingProps)
-  } finally {
-    currentDispatcher.current = previous
-    currentRenderingFiber = null
-    workInProgressHook = null
-    currentHook = null
-    currentRenderLane = NoLane
-  }
-}
-```
+原代码在 `Component(nextProps)` 后面重置了四个变量，漏掉了 Dispatcher。这样组件执行完后，在外面误调用 `useState` 仍可能进入 `updateState`，直到读取 `null.alternate` 才报错。
 
-`finally` 在函数返回结果前也会执行，因此 H1 和 H2 可以一起修复。不要在这里清空已经建立的 `workInProgress.memoizedState`，那是下一轮还要用的链表。当前课程假设组件执行期间不会嵌套进入另一轮 Render。
-
-同样检查 [workLoop.ts](../../react-debugger-handwriting/packages/react-reconciler/src/workLoop.ts) 的 `renderRoot`。它已有 `finally` 重置 `workInProgressRenderLane`，可在里面一起执行 `workInProgress = null` 释放失败时停留的游标。成功时循环本来就会走到 null。保留错误向外抛出，不能把未完成的树交给 Commit。
-
-[上游正常出口](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberHooks.old.js#L479)切到 `ContextOnlyDispatcher`，[异常路径](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberWorkLoop.old.js#L1499)调用 [resetHooksAfterThrow](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberHooks.old.js#L591)。[weak-react 的 renderWithHooks](../../weak-react/packages/react-reconciler/src/fiberHooks.ts#L51) 也有普通返回路径上的清理，不能覆盖中途抛错。这里借用上游“所有出口都要收尾”的约束，用一个 `finally` 就能表达。
-
-> H1 保证别的根还能更新。失败根消费过的 `shared.pending` 已经可能被清空，当前实现没有事务回滚或自动重试。不要把 H1 通过理解成完成了错误恢复。
-
-## 3. 为什么卸载测试要跑零次和一次更新
-
-设想一个异步回调保留了旧组件的 setter。它完成时页面已换成另一个组件。我们不需要真的请求网络，只要先保存 setter，再替换组件，最后调用它。
-
-```js
-test.each([0, 1])('H3 更新 %i 次后卸载，旧 setter 应失效', times => {
-  const { show, box } = scene()
-  let set, renders = 0
-  function Old() {
-    const [n, update] = React.useState(0)
-    set = update
-    return h('i', null, n)
-  }
-  function Next() {
-    renders++
-    return h('b', null, 'B')
-  }
-  show(h(Old))
-  if (times) { set(1); flush() }
-  show(h(Next))
-  expect(() => { set(2); flush() }).not.toThrow()
-  expect(box.textContent).toBe('B')
-  expect(renders).toBe(1)
-})
-```
-
-看 [mountState](../../react-debugger-handwriting/packages/react-reconciler/src/fiberHooks.ts)。dispatch 闭包捕获挂载时的 fiber，之后一直复用同一函数。[createWorkInProgress](../../react-debugger-handwriting/packages/react-reconciler/src/fiber.ts) 让两棵树交替成为 current。以下用 A 表示挂载时捕获的那个对象，用 B 表示它的 alternate。
+还有一个问题，如果组件中途抛错，写在函数末尾的清理代码会被直接跳过。
 
 ```text
-路径一   挂载 A → 删除 A     setter 指向 A   A.return 被切断
-                                  └─ 找不到 HostRoot，改前继续读取 null.pendingLanes
+组件 A 执行 useState(9)    A.memoizedState → Hook A
+                                               ↑
+                                      workInProgressHook
+组件 A 抛错                游标停在 Hook A
 
-路径二   挂载 A → 更新为 B → 删除 B
-                   A ⇄ B
-                   │   ╳ return
-                   └─────► 旧 HostRoot ─► 同一 FiberRootNode
-             setter 仍指向 A，改前新页面 Next 又执行了一次
+组件 B 执行 useState(0)    A.memoizedState → Hook A → Hook B
+                           B.memoizedState → null
 ```
 
-两条路径下 DOM 最终都可能只显示 B。第二条只有 `renders` 能告诉我们发生了多余的更新。这里需要两个模块合作。
+`mountWorkInProgressHook` 靠游标是否为空判断是不是第一个 Hook。B 首次执行时仍能拿到局部变量 0，但下次更新时，从 B 自己的链表上找不到第一个 Hook 了。
 
-**第一步，在 Commit 断开两侧。** 在 [commitDeletion](../../react-debugger-handwriting/packages/react-reconciler/src/commitWork.ts) 完成遍历和 DOM 删除之后，扩充原来末尾的断链逻辑。提前断开会影响 `getHostParent`。
+### 修改 renderWithHooks
+
+第一处，进入函数时先保存原来的 Dispatcher。文件里已经有 `currentDispatcher`，不用重新导入。
+
+```diff
+ export function renderWithHooks(workInProgress: FiberNode, renderLane: Lane) {
++  const previousDispatcher = currentDispatcher.current;
+   currentRenderingFiber = workInProgress;
+```
+
+中间选择 `HooksDispatcherOnMount` 或 `HooksDispatcherOnUpdate` 的代码原样保留。已经写到第 15 章时，开头的 `workInProgress.updateQueue = null` 也要保留，它负责给本轮 Effect 重新建环。
+
+第二处，找到 `const nextProps`，把它下面直到 `return child` 的代码替换掉。
+
+```diff
+   const Component = workInProgress.type;
+   const nextProps = workInProgress.pendingProps;
+-  const child = Component(nextProps);
+-
+-  currentRenderingFiber = null;
+-  workInProgressHook = null;
+-  currentHook = null;
+-  currentRenderLane = NoLane;
+-
+-  return child;
++  try {
++    return Component(nextProps);
++  } finally {
++    currentDispatcher.current = previousDispatcher;
++    currentRenderingFiber = null;
++    workInProgressHook = null;
++    currentHook = null;
++    currentRenderLane = NoLane;
++  }
+```
+
+`try` 中直接 `return` 也会先执行 `finally`。组件抛错时同样会经过这里，然后错误继续向外传递。要清空的是游标，刚建好的 `workInProgress.memoizedState` 要留给下次更新。
+
+### 再看 renderRoot
+
+在 [workLoop.ts](../../react-debugger-handwriting/packages/react-reconciler/src/workLoop.ts) 中，`renderRoot` 已经有一个 `finally`。顺手清空遍历 Fiber 树的游标，原来的 `throw e` 保留。
+
+```diff
+   } finally {
++    workInProgress = null;
+     workInProgressRenderLane = NoLane;
+   }
+```
+
+这样一次失败的 Render 不会把未完成的树交给 `commitRoot`。手写版 [syncTaskQueue.ts](../../react-debugger-handwriting/packages/react-reconciler/src/syncTaskQueue.ts) 已经用 `queue.slice(i + 1)` 留下了尚未执行的任务，另一个根仍能继续工作。这里没有实现失败组件的自动重试。
+
+## 05-2　组件删除后，为什么旧 setter 还能找到根？
+
+假设任务行里发起了一次请求。请求返回前，我们先删除了这行。即使组件已经从页面消失，请求的回调仍有可能保存着挂载时的 setter。
+
+看 `mountState` 中的这两行，它们把挂载时的 Fiber 保存到了闭包里。
 
 ```ts
-const alternate = childToDelete.alternate
-if (alternate !== null) alternate.return = null
-childToDelete.return = null
-childToDelete.child = null // 保留第 13 章现有清理
+const dispatch: Dispatch<State> = (action) =>
+	dispatchSetState(fiber, queue, action);
 ```
 
-**第二步，允许查根失败。** 在 [workLoop.ts](../../react-debugger-handwriting/packages/react-reconciler/src/workLoop.ts) 给 `markUpdateFromFiberToRoot` 标注返回类型 `FiberRootNode | null`，保留原查找过程。`stateNode` 是 `any`，明确函数出口才能让调用端看到 null 的可能性。按第 14 章 14-3 补上判断。
+为了看清双缓存的影响，分别想一下直接删除和更新一次再删除。
 
-```ts
-export function scheduleUpdateOnFiber(fiber: FiberNode, lane: Lane) {
-  const root = markUpdateFromFiberToRoot(fiber)
-  if (root === null) return
-  markRootUpdated(root, lane)
-  ensureRootIsScheduled(root)
-}
+```text
+挂载后直接删除
+setter → A ──×                  A.return 已断开，查不到根
+
+更新一次再删除
+setter → A ─────────► 旧 HostRoot ──► 同一个 FiberRootNode
+         ↕ alternate
+         B ──×                  本次删除的是 B
 ```
 
-只加空判断，路径二依然能找到根。只断两侧，两条路径都可能报错。上游 [detachFiberMutation](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberCommitWork.old.js#L1313) 同时断开两侧的 return，[向上查根](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberConcurrentUpdates.old.js#L142)允许返回 null，[调用端](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberHooks.old.js#L2309)确认有根再调度。上游为后续副作用保留了部分指针，别把这里清理 child 的时机直接搬到后续章节。
+第一种情况找不到根，继续读 `root.pendingLanes` 就会报错。第二种情况更隐蔽，A 还能找到根，调用旧 setter 会让已经换好的页面多渲染一遍。
 
-这两步的保证是旧 setter 不抛错、不再驱动活跃根。手写版仍先 `enqueueUpdate` 再尝试调度。外部一直持有旧 setter 并反复调用时，旧队列仍可累积记录。若将来需要约束这件事，再考虑把有效性检查移到入队前，并避免同一路径重复爬树。
+### 第一步，删除时断开两侧的 return
 
-## 4. 留住手写版已经做好的隔离
+在 [commitWork.ts](../../react-debugger-handwriting/packages/react-reconciler/src/commitWork.ts) 中找到 `commitDeletion` 的末尾。要等卸载回调和 DOM 删除完成后再断开，因为前面还要沿着 `return` 查找宿主父节点。
 
-```js
-test('H4 两个根共享刷新，互不吞掉更新', async () => {
-  const a = scene(), b = scene()
-  const calls = []
-  function Label({ name }) {
-    calls.push(name)
-    return h('p', null, name)
-  }
-  a.root.render(h(Label, { name: 'A1' }))
-  b.root.render(h(Label, { name: 'B' }))
-  a.root.render(h(Label, { name: 'A2' }))
-  expect(calls).toEqual([])
-  await Promise.resolve()
-  expect(calls).toEqual(['A2', 'B'])
-  expect([a.box.textContent, b.box.textContent]).toEqual(['A2', 'B'])
-})
+```diff
++  const alternate = childToDelete.alternate;
++  if (alternate !== null) {
++    alternate.return = null;
++  }
+   childToDelete.return = null;
+   childToDelete.child = null;
 ```
 
-H4 原本就通过。分别在 `scheduleSyncCallback`、`scheduleMicroTask` 和 `performSyncWorkOnRoot` 入口记次数。
+这样不管 setter 捕获的是哪一侧，沿着被删子树向上走都无法再到达 HostRoot。
 
-| 时刻 | A 根待处理元素 | B 根待处理元素 | 全局回调队列 |
-| --- | --- | --- | --- |
-| A1 入队 | A1 | 空 | `[A]`，首次预约微任务 |
-| B 入队 | A1 | B | `[A, B]` |
-| A2 入队 | A1、A2 | B | `[A, B]`，复用 A 的回调 |
-| 刷新后 | 已提交 A2 | 已提交 B | 空 |
+### 第二步，找不到根就停止调度
 
-这里的 `calls` 只能证明组件执行顺序。要证明有两个根回调、一次微任务，仍需上面的断点。H1 中第一次 `flush` 失败后，第二次主动刷新能处理 B，依赖 [syncTaskQueue.ts](../../react-debugger-handwriting/packages/react-reconciler/src/syncTaskQueue.ts) 保留 `queue.slice(i + 1)`，并在 `finally` 解除防重入。H1 主动排空余项，没有单独证明自动重新预约的时机。
+回到 `workLoop.ts`，为 `markUpdateFromFiberToRoot` 标明可能返回空值。`FiberRootNode` 已经导入，下面向上查找的循环也已经写好了。
 
-上游 [flushSyncCallbacks](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberSyncTaskQueue.old.js#L51) 也保留未执行的后缀。[weak-react 的队列](../../weak-react/packages/react-reconciler/src/syncTaskQueue.ts) 首次建立 `[callback]` 后还会无条件 push 同一个回调，不能用它覆盖手写版的 `else`。
+```diff
+-function markUpdateFromFiberToRoot(fiber: FiberNode) {
++function markUpdateFromFiberToRoot(fiber: FiberNode): FiberRootNode | null {
+```
 
-**最后自测**　全局队列可以共享，为什么“这个根已经预约”不能也用一个全局布尔量？当 A 已预约、B 第一次入队时，这个布尔量无法表达两个根的不同状态。用 `root.callbackPriority` 记录每个根的决定，用全局队列共享唤醒机会，两种状态各有用途。
+在调用它的 `scheduleUpdateOnFiber` 中补上判断。
+
+```diff
+   const root = markUpdateFromFiberToRoot(fiber);
++  if (root === null) return;
+   markRootUpdated(root, lane);
+```
+
+只断开两侧，调度时仍可能访问空对象。只判断 `null`，旧的 alternate 又可能找到根。这两处要配合起来。
+
+### 用任务行观察一次
+
+在浏览器开发者工具里，给 [TaskListDemo.tsx](../../react-debugger-handwriting/src/TaskListDemo.tsx) 的 `TaskRow` 打断点。停在第一行任务的 `useState` 执行之后，在控制台输入 `window.oldSet = setCompleted`，然后放行并取消断点。
+
+1. 先点击该行「标记完成」，让两棵 Fiber 树切换一次。
+2. 再删除这行。等页面稳定后，在 `scheduleUpdateOnFiber` 新增的判断处打断点。
+3. 在控制台执行 `window.oldSet(false)`。此时 `root` 应该是 `null`，不会再调度。观察完执行 `delete window.oldSet`。
+
+这里阻止的是旧 setter 驱动当前页面更新。手写版仍然先入队再查根，异步请求和定时器本身也不会自动取消。第 15 章的 `useEffect` 清理函数正好可以处理这些工作。
+
+对照阅读　[参考版 fiberHooks.ts](../../weak-react/packages/react-reconciler/src/fiberHooks.ts) · [React 的 detachFiberMutation](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberCommitWork.old.js#L1313)
 
 ---
 
-[治理导读](14、代码治理%2000%20导读与实验台.md)　[上一篇](14、代码治理%2004%20一次点击为什么触发两次.md)　[下一篇 · 用真实任务页验收与复盘](14、代码治理%2006%20用真实任务页验收与复盘.md)
+[导读](./14、代码治理%2000%20导读与实验台.md)　[上一篇 · 根节点的点击事件](./14、代码治理%2004%20一次点击为什么触发两次.md)　[下一篇 · 回到任务清单](./14、代码治理%2006%20用真实任务页验收与复盘.md)
 

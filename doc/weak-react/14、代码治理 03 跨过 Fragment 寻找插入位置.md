@@ -1,158 +1,221 @@
-# 代码治理 03｜跨过 Fragment 寻找插入位置
+# 代码治理 03　Fragment 里的 B 应该插在哪儿？
 
-配合[第 5 章 Render](5、实现%20Render%20阶段.md)、[第 6 章 Commit](6、实现%20Commit%20阶段.md)、[第 12 章补充笔记](12、补充笔记：多节点%20Diff%20与%20getHostSibling.md)和[第 13 章分组删除](13、实现%20Fragment.md)阅读。实验使用[公共开头](14、代码治理%2000%20导读与实验台.md)和 [commitWork.ts](../../react-debugger-handwriting/packages/react-reconciler/src/commitWork.ts)。文件中函数拼作 `getHostSibiling`，按这个拼写搜索。
+第 12 章我们给新增的节点打上了 `Placement` 标记。到了 Commit 阶段，插入 B 之前还差一步。**B 的右边有没有一个已经在 DOM 里的节点，可以作为 `insertBefore` 的参照？**
 
-前一篇讲“这还是不是原来的行”。现在假设身份和 `Placement` 都已正确。把 B 插进 A 和 R 之间，只需要回答两个问题。
+## 03-1　先看看错误的位置
 
-- **parent** 是谁？从 B 的 `return` 向上找到最近的 HostComponent 或 HostRoot，得到宿主父容器。
-- **before** 是谁？按新树顺序找到后面第一个可作为参照的稳定宿主节点。没有这样的节点，才追加到末尾。
+在 [src/main.jsx](../../react-debugger-handwriting/src/main.jsx) 中临时用下面的代码替换最后一行 `root.render(<TaskListDemo />)`。前面的 `React` 和 `root` 保留。
 
-`parent.insertBefore(B, R)` 有一个前提，R 必须是 parent 的直接子节点。Fragment 和函数组件都没有自己的 DOM，Fiber 上的兄弟不一定就是 DOM 上的兄弟。下面两棵树只相差一层，却要求向上搜索作出相反的选择。
+```jsx
+function List() {
+	const [more, setMore] = React.useState(false);
+	return (
+		<ul onClick={() => setMore(!more)}>
+			<React.Fragment key="group">
+				<li key="A">A</li>
+				{more && <li key="B">B</li>}
+			</React.Fragment>
+			<li key="R">R</li>
+		</ul>
+	);
+}
 
-## 1. 走少了一步，得到 ARB
-
-```js
-test('C1 组内末尾新增，锚点在组外', () => {
-  const { box, show } = scene()
-  const item = s => h('li', { key: s }, s)
-  const draw = names => show(h('ul', null, [
-    h(React.Fragment, { key: 'g' }, names.map(item)), item('R')
-  ]))
-  draw(['A'])
-  const r = box.querySelector('ul').lastChild
-  draw(['A', 'B'])
-  expect(box.textContent).toBe('ABR')
-  expect(box.querySelector('ul').lastChild).toBe(r)
-})
+root.render(<List />);
 ```
+
+初次挂载时是 A、R。点击 A 后，B 应该紧挨着 A，实际却可能排到了 R 后面。
+
+把更新后的 Fiber 树和希望得到的 DOM 树放在一起看。
 
 ```text
-更新完成的 Fiber                    当前已有 DOM        目标 DOM
-ul                                  ul                  ul
-├─ Fragment g                       ├─ A                ├─ A
-│  ├─ li A                          └─ R                ├─ B
-│  └─ li B   ← Placement                                └─ R
-└─ li R      ← 稳定
+Fiber 树                         DOM 树
+
+ul                               ul
+├─ Fragment                      ├─ li A
+│  ├─ li A                       ├─ li B  ← 要插在 R 前
+│  └─ li B  (Placement)          └─ li R
+└─ li R
 ```
 
-先自己用手挡住最后一列，模拟 `getHostSibiling(B)`。B 没有直接兄弟。它的父亲 g 没有 DOM，仍然可以继续找 g 的兄弟。此时找到的 R 正好和 B 同属 ul。
+B 没有右兄弟，但它的父 Fiber 是 Fragment。Fragment 不创建 DOM，往上走一层，Fragment 的右兄弟 R 恰好就是我们要找的节点。
 
-| 游标 | 正在考虑跨过的父节点 | 当前代码 | 目标动作 |
-| --- | --- | --- | --- |
-| B | Fragment g | 看到 B 是 HostComponent 就返回 null | 上升到 g |
-| g | 已有兄弟 R | 上一步已退出 | 右移到 R，确认它无 Placement，返回其 DOM |
+## 03-2　什么时候应该停止往上找？
 
-改前为 `ARB`，因为 `appendChild` 本身完全合法。只有断言顺序才看得出来。把 B 换成文本，当前代码中的 `HostText` 判断同样会过早停止。
+在 [packages/react-reconciler/src/commitWork.ts](../../react-debugger-handwriting/packages/react-reconciler/src/commitWork.ts) 的 `commitPlacement` 中，我们先调用 `getHostParent` 找到 `ul`，再调用 `getHostSibiling` 找到插入位置。手写文件里函数名就是这个拼写，参考版叫 `getHostSibling`。
 
-## 2. 多走了一步，得到 NotFoundError
+原代码判断的是 `node.tag`。当前节点 B 是 `HostComponent`，于是函数直接返回 `null`。后面的 `appendChild` 只能把 B 追加到末尾。
 
-```js
-test('C2 新组只能追加到自己的 ul', () => {
-  const { box, show } = scene()
-  const draw = visible => show(h('div', null, [
-    h('ul', { key: 'list' }, visible
-      ? [h(React.Fragment, { key: 'g' }, h('li', null, 'B'))]
-      : []),
-    h('p', { key: 'tail' }, 'R')
-  ]))
-  draw(false)
-  draw(true)
-  expect(box.innerHTML).toBe('<div><ul><li>B</li></ul><p>R</p></div>')
-})
-```
+再看另一种情况。假设这个分组是刚插入 `ul` 的，`ul` 外面还有一段文字。
 
 ```text
-更新完成的 Fiber                       提交前 DOM
-div                                    div
-├─ ul                                  ├─ ul（空）
-│  └─ Fragment g ← Placement            └─ p R
+div
+├─ ul
+│  └─ Fragment  (Placement)
 │     └─ li B
-└─ p R
+└─ p
 ```
 
-这次标记落在新建的分组 g 上。g 下面首次挂载的 B 由分组整体插入。g 没有兄弟，父节点已经是 ul。原逻辑看到 g 不是宿主节点，继续向上，找到了 ul 的兄弟 p。把这次调用翻译成 DOM 操作，错误就清楚了。
+从 Fragment 往上看，父节点已经是 `ul`。如果继续往上找，就会把外面的 `p` 交给 `ul.insertBefore`，浏览器会抛出 `NotFoundError`。`p` 是 `div` 的孩子，不能当作 `ul` 的插入位置。
+
+两个例子用同一条规则就能解决。**向上走之前，检查父节点是否已经是宿主元素或根节点。**
+
+## 03-3　修改 getHostSibiling
+
+找到函数内的 `while (node.sibling === null)`，只改下面两行。文件顶部已经导入了 `HostRoot`。
+
+```diff
+       const parent = node.return;
+       if (
+         parent === null ||
+-        node.tag === HostComponent ||
+-        node.tag === HostText
++        parent.tag === HostComponent ||
++        parent.tag === HostRoot
+       ) {
+         return null;
+       }
+       node = parent;
+```
+
+`HostText` 能作为插入时的参照节点，但它不能成为子树的父容器。因此，下面向右、向下查找的逻辑仍要保留 `HostText` 判断。
+
+| 从哪里开始找 | 看到的父节点 | 下一步 |
+| --- | --- | --- |
+| 分组末尾的 B | Fragment | 向上走，再找分组的右兄弟 R |
+| `ul` 末尾的新分组 | HostComponent | 返回 `null`，追加到 `ul` 内 |
+| 根容器最后一个孩子 | HostRoot | 返回 `null`，追加到根容器内 |
+
+如果右兄弟也带着 `Placement`，它还没就位，继续找下一个稳定节点。第 12 章写好的 `continue findSibling` 就负责这件事。
+
+刷新页面，再点击 A。现在顺序应该是 `AR → ABR → AR`。想看得更清楚，可以在 `commitPlacement` 算出 `sibling` 后打断点，第一次插入 B 时，`sibling.textContent` 应为 `'R'`。
+
+## 03-4　删除 Fragment 时，为什么只移除两个 li？
+
+切回第 01 篇的 `/fragment.html`。点击「删除 Fragment」，观察器记录了两次移除。每个 `li` 里面还有一个 `strong`，怎么没被单独移除？
 
 ```text
-ul.insertBefore(liB, pR)
-                     └─ pR.parentNode === div，浏览器无法在 ul 下找到它
+ul
+├─ li 左
+├─ li A ── strong A      ← 从 ul 移除 li，strong 一起离开
+├─ li B ── strong B      ← 从 ul 移除 li，strong 一起离开
+└─ li 右
 ```
 
-这里的正确答案是 `before = null`。一旦越过 ul，所有找到的候选都已经离开本次插入的容器。即使新位置恰好在末尾，也不该用捕获异常后追加的方式修复，C1 根本不会抛异常。
-
-## 3. 同一行为什么能同时修复两处
-
-把问题从“我是什么节点”换成“跨过父节点后，我还在同一个宿主容器里吗”。只改 `getHostSibiling` 外层寻找兄弟的循环，保留后面向下找稳定节点的代码。
+找到同一文件中的 `commitDeletion`。下面的判断手写版已经有了，保留即可。
 
 ```ts
-while (node.sibling === null) {
-  const parent = node.return
-  if (parent === null || parent.tag === HostComponent || parent.tag === HostRoot) {
-    return null
-  }
-  node = parent
+if (getHostParent(unmountFiber) === hostParent) {
+	rootChildrenToDelete.push(unmountFiber);
 }
 ```
 
-上游 [isHostParent 与 getHostSibling](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberCommitWork.old.js#L1444)、[第 12 章 12-4](12、实现%20Diff%20算法.md)和 [weak-react](../../weak-react/packages/react-reconciler/src/commitWork.ts#L136) 都检查父级。上游还支持 Portal，当前没有对应的工作种类。HostText 可以当参照节点，却不能成为普通 DOM 子树的父容器。
+遍历 Fiber 时需要访问每个后代，才能处理函数组件的清理。操作 DOM 时，只移除直接挂在当前宿主父节点下的那一层。插入和删除都要先弄清楚同一个问题，**这几个 DOM 到底挂在哪个父节点下面？**
 
-```mermaid
-flowchart TD
-  Q{"当前节点有右兄弟吗"} -->|无| P{"上方是宿主父级或树顶吗"}
-  P -->|是| N["返回 null，追加"]
-  P -->|否| U["上升一层"] --> Q
-  Q -->|有| S["移到右兄弟"]
-  S --> F{"带 Placement 吗"}
-  F -->|是| Q
-  F -->|否| H{"宿主元素或文本吗"}
-  H -->|是| R["返回 stateNode"]
-  H -->|否| C{"有孩子吗"}
-  C -->|无| Q
-  C -->|有| D["进入第一个孩子"] --> F
+## 03-5　隔着两个函数组件，为什么会漏删 B？
+
+上一节里的两个 `li` 正好也是 Fiber 兄弟。我们给每个 `li` 套一层 `Row`，再把整组隐藏起来。页面看上去没变，Fiber 树却变了。
+
+```jsx
+function Row({ name }) {
+  return <li><b>{name}</b></li>;
+}
+
+function Group() {
+  return [<Row key="A" name="A" />, <Row key="B" name="B" />];
+}
+
+function List() {
+  const [visible, setVisible] = React.useState(true);
+  return (
+    <div>
+      <button onClick={() => setVisible(!visible)}>切换分组</button>
+      <ul>{visible ? <Group /> : null}</ul>
+    </div>
+  );
+}
+
+root.render(<List />);
 ```
 
-为什么跳过带 `Placement` 的整组？一个待移动分组内的 li 即便没有自己的标记，也可能还停留在旧位置。作为锚点，它不能代表最终顺序。向下搜索时遇见真正的宿主元素就停住，不能再钻进它的内部。
+用上面这段替换 03-1 的临时示例，刷新后点「切换分组」。只看 `ul` 这一支。
 
-**复查另一个方向。** `appendPlacementNodeIntoContainer` 接到分组时，把同一个 `before` 继续传给各个顶层宿主孩子。先在 R 前插 A，再在 R 前插 B，得到 `ABR`。手写版已经传递这个参数，保留即可。对照上游 [insertOrAppendPlacementNode](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberCommitWork.old.js#L1570)。
-
-## 4. 删除也依赖同一个宿主边界
-
-```js
-test('C3 删除整组，保留两边', () => {
-  const { box, show } = scene()
-  const li = s => h('li', { key: s }, h('b', null, s))
-  const group = h(React.Fragment, { key: 'g' }, li('A'), li('B'))
-  const draw = on => show(h('ul', null, [li('L'), on && group, li('R')]))
-  draw(true)
-  const [l, a, b, r] = box.firstChild.children
-  draw(false)
-  expect(Array.from(box.firstChild.children)).toEqual([l, r])
-  expect(a.parentNode).toBeNull()
-  expect(b.parentNode).toBeNull()
-  expect(a.firstChild.textContent).toBe('A')
-  draw(true)
-  expect(box.textContent).toBe('LABR')
-  expect(box.firstChild.lastChild).toBe(r)
-})
+```text
+Fiber 树                               DOM 树
+ul                                     ul
+└─ Group                               ├─ li A ── b ── A
+   ├─ Row A                            └─ li B ── b ── B
+   │  └─ li A
+   └─ Row B
+      └─ li B
 ```
 
-C3 在改前就能通过。观察被移出的 A，其 `parentNode` 为空，内部的 b 还在。DOM 子树整体离开了 ul。删除阶段遍历 Fiber 可以经过每个后代，实际针对 ul 的 `removeChild` 只应执行两次。
+回到[第 13 章的 recordChildrenToDelete](./13、实现%20Fragment.md#L554)。它先记下第一个宿主节点 `li A`，后续再从 `li A.sibling` 开始找。这里互为兄弟的是两个 `Row`，`li A.sibling` 却是 `null`。所以即使遍历到了 `li B`，它也进不了删除列表。
 
-| 被遍历的 Fiber | 最近宿主父级 | 本次对 ul 的操作 |
+把断点放在 `removeChild` 就能看到区别。旧写法只删 A，`ul` 里还留着 B。我们真正要找的是**待删子树中，直接挂在这个 ul 下的所有 DOM 节点**。
+
+### 修改 weak-react 的 commitDeletion
+
+下面对照 [weak-react 的 commitWork.ts](../../weak-react/packages/react-reconciler/src/commitWork.ts#L222)。[手写版](../../react-debugger-handwriting/packages/react-reconciler/src/commitWork.ts#L91) 已经按宿主父节点收集，直接核对即可。
+
+第一步，从 `./workTags` 增加导入 `Fragment`。在遍历前先找到被删分组的宿主父节点。本例从 Group 向上找到的就是 `ul`。
+
+```diff
++const hostParent = getHostParent(childToDelete);
+ const rootChildrenToDelete: FiberNode[] = [];
+```
+
+第二步，在 `commitNestedUnmounts` 的回调里，把两个重复调用 `recordChildrenToDelete` 的分支合并。后面的 `FunctionComponent` 分支保留。
+
+```diff
+ case HostComponent:
+-  recordChildrenToDelete(rootChildrenToDelete, unmountFiber);
+-  // TODO 解绑ref
+-  return;
+ case HostText:
+-  recordChildrenToDelete(rootChildrenToDelete, unmountFiber);
++  if (getHostParent(unmountFiber) === hostParent) {
++    rootChildrenToDelete.push(unmountFiber);
++  }
++  return;
++case Fragment:
+   return;
+ case FunctionComponent: {
+```
+
+这里的 `return` 只结束当前节点的回调。`commitNestedUnmounts` 仍会往下遍历，所以分组里的函数组件仍然能执行清理。
+
+| 当前节点 | 最近的宿主父节点 | 放入删除列表吗？ |
 | --- | --- | --- |
-| Fragment g | ul | 没有自身 DOM，继续向下 |
-| li A、li B | ul | 分别移除 |
-| 两个 b | 各自的 li | 随 li 离开 |
-| L、R | ul | 位于待删子树之外，不进入遍历 |
+| `li A`、`li B` | `ul` | 放入，分别从 `ul` 删除 |
+| 两个 `b` | 各自的 `li` | 跟随 `li` 一起离开 |
+| 文本 A、B | 各自的 `b` | 跟随 `b` 一起离开 |
 
-[第 13 章 13-3](13、实现%20Fragment.md)同时介绍了 sibling 筛选和手写版按宿主父级筛选。保留手写版 `getHostParent(unmountFiber) === hostParent`。它能解释中间隔着透明分组时为什么仍可删除顶层 DOM。上游 [commitDeletionEffects](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberCommitWork.old.js#L1608) 还负责更多卸载职责，这里只对比实际移除哪一层。
+第三步，遍历结束后复用开头找到的 `hostParent`。删掉文件中已经没有调用方的 `recordChildrenToDelete` 函数。
 
-## 5. 带着一个等式去打断点
+```diff
+-if (rootChildrenToDelete.length !== 0) {
+-  // 找到待删除子树的根节点的 parent DOM
+-  const hostParent = getHostParent(childToDelete) as Container;
++if (hostParent !== null) {
+   rootChildrenToDelete.forEach((node) => {
+     removeChild(node.stateNode, hostParent);
+   });
+ }
+```
 
-在 `commitPlacement` 算完 `sibling` 后检查 `sibling === null || sibling.parentNode === hostParent`。C2 改前能击穿它。C1 即使改前也成立，所以还要断言最终顺序。**一个局部检查保障操作合法，端到端断言保障结果正确。**
+现在隐藏 Group，`commitDeletion` 进入一次，`removeChild` 依次移除两个 `li`。被移出的 `li A` 仍然包含它原来的 `b`。
 
-再跑 [MutiDemo](../../react-debugger-handwriting/src/MutiDemo.jsx) 的 `ABCDE → CAFDB`，尝试不看源码写下 A、F、B 的 `before`。答案依次是 D、D、null。若想讨论一次扫描提前记录锚点，回看第 12 章补充笔记。当前先保留现有遍历，让两道反例长期守住边界。
+### 卸载的最后一步
+
+DOM 移除后还要处理 Fiber。旧 setter 捕获的可能是另一侧的 Fiber，所以要在 `childToDelete.return = null` 前一并断开 `alternate.return`。这部分修改和查根时的空值判断放在[第 05 篇 05-2](./14、代码治理%2005%20让%20Hooks%20和调度在正确的时刻收尾.md#L96)一起讲。
+
+把整个过程连起来看，`FunctionComponent` 分支同步清理 Layout、收集 Passive，遍历结束后移除 DOM，最后断开 Fiber。`useEffect` 的清理在之后刷新 Passive 时执行。两个 Hook 的区别见 [15-1 的删除分支](./15-1、实现%20useLayoutEffect.md)。
+
+看完删掉临时的 `Row`、`Group` 和 `List`，恢复 `root.render(<TaskListDemo />)`。
+
+延伸阅读　[第 12 章补充笔记](./12、补充笔记：多节点%20Diff%20与%20getHostSibling.md) · [参考版 commitWork.ts](../../weak-react/packages/react-reconciler/src/commitWork.ts) · [React 的 getHostSibling](../../react-debugger/src/react/packages/react-reconciler/src/ReactFiberCommitWork.old.js#L1444)
 
 ---
 
-[治理导读](14、代码治理%2000%20导读与实验台.md)　[上一篇](14、代码治理%2002%20从任务行丢状态理解节点身份.md)　[下一篇 · 一次点击为什么触发两次](14、代码治理%2004%20一次点击为什么触发两次.md)
+[导读](./14、代码治理%2000%20导读与实验台.md)　[上一篇 · 任务行的复用](./14、代码治理%2002%20从任务行丢状态理解节点身份.md)　[下一篇 · 根节点的点击事件](./14、代码治理%2004%20一次点击为什么触发两次.md)
 
