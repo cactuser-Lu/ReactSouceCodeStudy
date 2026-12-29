@@ -2,6 +2,7 @@
 import * as React from 'react';
 import ReactDOM from 'react-dom/client';
 import { EffectDemo } from './demo/EffectDemo';
+import { LayoutEffectDemo } from './demo/LayoutEffectDemo';
 import { StateInputDemo } from './demo/StateInputDemo';
 import { TaskListDemo } from './demo/TaskListDemo';
 import './style.css';
@@ -13,5 +14,6 @@ ReactDOM.createRoot(container).render(
 		<TaskListDemo />
 		<StateInputDemo />
 		<EffectDemo />
+		<LayoutEffectDemo />
 	</main>
 );

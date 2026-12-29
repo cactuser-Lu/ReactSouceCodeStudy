@@ -67,6 +67,7 @@ li {
 
 li > div,
 section > header > div,
+section > div > div,
 section > div,
 label {
 	display: flex;
@@ -88,6 +89,14 @@ input {
 	border-radius: 8px;
 	color: inherit;
 	font: inherit;
+}
+
+mark {
+	padding: 6px 12px;
+	border-radius: 6px;
+	background: #d9f1e2;
+	color: #194731;
+	white-space: nowrap;
 }
 
 output {
