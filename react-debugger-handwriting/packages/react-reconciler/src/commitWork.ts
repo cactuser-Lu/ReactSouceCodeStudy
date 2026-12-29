@@ -25,7 +25,7 @@ import {
 	HostRoot,
 	HostText
 } from './workTags';
-import { EffectTags, HookHasEffect, Passive } from './hookEffectTags';
+import { EffectTags, HookHasEffect, Layout, Passive } from './hookEffectTags';
 import { Effect, FCUpdateQueue } from './fiberHooks';
 
 // 用于追踪当前需要处理的Fiber节点
@@ -104,9 +104,17 @@ const commitDeletion = (childToDelete: FiberNode, root: FiberRootNode) => {
 				}
 				return;
 			case Fragment:
-			case FunctionComponent:
+				return;
+			case FunctionComponent: {
+				// Layout effect 的清理必须同步执行；Passive 清理交给微任务批量处理。
+				const lastEffect = (unmountFiber.updateQueue as FCUpdateQueue<any>)
+					?.lastEffect as Effect | null;
+				if (lastEffect !== null && lastEffect !== undefined) {
+					commitHookEffectListUnmount(Layout, lastEffect);
+				}
 				commitPassiveEffect(unmountFiber, root, 'unmount');
 				return;
+			}
 			default:
 				console.warn('这个删除还没有实现');
 		}
@@ -118,6 +126,10 @@ const commitDeletion = (childToDelete: FiberNode, root: FiberRootNode) => {
 		for (const node of rootChildrenToDelete) {
 			removeChild(node.stateNode, hostParent);
 		}
+	}
+	// setter 捕获的是挂载时的 Fiber，可能位于 alternate 一侧，两侧都要断链。
+	if (childToDelete.alternate !== null) {
+		childToDelete.alternate.return = null;
 	}
 	childToDelete.return = null;
 	childToDelete.child = null;
@@ -132,6 +144,7 @@ const commitNestUnmounts = (
 		onCommitUnmount(node);
 
 		if (node.child !== null) {
+			node.child.return = node;
 			node = node.child;
 			continue;
 		}
@@ -143,6 +156,7 @@ const commitNestUnmounts = (
 			node = node.return;
 		}
 
+		node.sibling.return = node.return;
 		node = node.sibling;
 	}
 };
@@ -239,16 +253,18 @@ const getHostSibiling = (finishedWork: FiberNode) => {
 	findSibling: while (true) {
 		while (node.sibling === null) {
 			const parent = node.return;
+			// 到达宿主边界仍没有兄弟，说明锚点不存在，追加到末尾。
 			if (
 				parent === null ||
-				node.tag === HostComponent ||
-				node.tag === HostText
+				parent.tag === HostComponent ||
+				parent.tag === HostRoot
 			) {
 				return null;
 			}
 			node = parent;
 		}
 
+		node.sibling.return = node.return;
 		node = node.sibling;
 
 		while (node.tag !== HostComponent && node.tag !== HostText) {
@@ -259,6 +275,7 @@ const getHostSibiling = (finishedWork: FiberNode) => {
 			if (node.child === null) {
 				continue findSibling;
 			} else {
+				node.child.return = node;
 				node = node.child;
 			}
 		}

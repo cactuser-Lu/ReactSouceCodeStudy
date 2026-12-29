@@ -58,14 +58,16 @@ export function renderWithHooks(workInProgress: FiberNode, renderLane: Lane) {
 
 	const Component = workInProgress.type;
 	const nextProps = workInProgress.pendingProps;
-	const child = Component(nextProps);
-
-	currentRenderingFiber = null;
-	workInProgressHook = null;
-	currentHook = null;
-	currentRenderLane = NoLane;
-
-	return child;
+	try {
+		return Component(nextProps);
+	} finally {
+		// 组件抛错时也要归还上下文，避免下一个组件接到这条 Hook 链上。
+		currentDispatcher.current = null;
+		currentRenderingFiber = null;
+		workInProgressHook = null;
+		currentHook = null;
+		currentRenderLane = NoLane;
+	}
 }
 
 const HooksDispatcherOnUpdate: Dispatcher = {

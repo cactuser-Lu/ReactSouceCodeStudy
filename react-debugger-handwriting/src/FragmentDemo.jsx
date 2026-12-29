@@ -27,13 +27,16 @@ const container = document.getElementById('root');
 createRoot(container).render(<FragmentDemo />);
 
 // 只观察 ul 的直接子节点，用真实 DOM 变化验证 Commit 的结果。
-const list = container.querySelector('ul');
 const changes = document.getElementById('changes');
-new MutationObserver((records) => {
-	const operations = [];
-	for (const record of records) {
-		record.removedNodes.forEach((node) => operations.push('移除 ' + node.textContent));
-		record.addedNodes.forEach((node) => operations.push('插入 ' + node.textContent));
-	}
-	changes.textContent = operations.join('、') + ' · ul 下有 ' + list.childElementCount + ' 个 li';
-}).observe(list, { childList: true });
+// render 是微任务调度，等首屏提交完成、ul 真正出现后再绑定观察器。
+queueMicrotask(() => {
+	const list = container.querySelector('ul');
+	new MutationObserver((records) => {
+		const operations = [];
+		for (const record of records) {
+			record.removedNodes.forEach((node) => operations.push('移除 ' + node.textContent));
+			record.addedNodes.forEach((node) => operations.push('插入 ' + node.textContent));
+		}
+		changes.textContent = operations.join('、') + ' · ul 下有 ' + list.childElementCount + ' 个 li';
+	}).observe(list, { childList: true });
+});

@@ -36,6 +36,8 @@ let workInProgressRenderLane: Lane = NoLane;
 
 export function scheduleUpdateOnFiber(fiber: FiberNode, lane: Lane) {
 	const root = markUpdateFromFiberToRoot(fiber);
+	// fiber 已卸载时向上找不到根，忽略这次过期调度。
+	if (root === null) return;
 	markRootUpdated(root, lane);
 	// renderRoot(root);
 	//实现批量更新

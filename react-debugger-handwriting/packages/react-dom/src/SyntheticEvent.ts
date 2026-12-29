@@ -27,6 +27,7 @@ export function updateFiberProps(node: DOMElement, props: Props) {
 export function initEvent(_container: Container, _eventType: string): void {
 	if (!validEventTypeList.includes(_eventType)) {
 		console.warn('不支持这个事件', _eventType);
+		return;
 	}
 	_container.addEventListener(_eventType, (e: Event) => {
 		dispatchEvent(_container, _eventType, e);

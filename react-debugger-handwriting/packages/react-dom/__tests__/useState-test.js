@@ -113,13 +113,14 @@ describe('useState', () => {
 		await Promise.resolve();
 	});
 
-	it('CounterDemo 每次点击将同一个状态快照加一', async () => {
+	it('CounterDemo 每次点击合并三个函数式更新并累积', async () => {
 		const { CounterDemo } = require('../../../src/CounterDemo');
 		const container = document.createElement('div');
 		ReactDOMClient.createRoot(container).render(React.createElement(CounterDemo));
 		await Promise.resolve();
 		expect(container.textContent).toBe('0');
-		for (const expected of ['1', '2']) {
+		// 同一批次里 setCount(c => c + 1) 三次，每一步都读取上一步的结果。
+		for (const expected of ['3', '6']) {
 			container.firstChild.click();
 			await Promise.resolve();
 			expect(container.textContent).toBe(expected);

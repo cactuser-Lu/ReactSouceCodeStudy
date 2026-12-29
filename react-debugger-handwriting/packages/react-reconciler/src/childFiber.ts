@@ -1,4 +1,4 @@
-import { Props, ReactElementType } from 'shared/ReactTypes';
+import { Key, Props, ReactElementType } from 'shared/ReactTypes';
 import {
 	FiberNode,
 	createFiberFromElement,
@@ -6,7 +6,7 @@ import {
 	createWorkInProgress
 } from './fiber';
 import { REACT_ELEMENT_TYPE, REACT_FRAGMENT_TYPE } from 'shared/ReactSymbols';
-import { Fragment, HostComponent, HostText } from './workTags';
+import { Fragment, HostText } from './workTags';
 import { ChildDeletion, Placement } from './fiberFlags';
 
 type ExistingChildren = Map<string | number, FiberNode>;
@@ -24,14 +24,20 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		currentFiber: FiberNode | null,
 		newChild: ReactElementType
 	) {
+		// Fragment fiber 的 type 是 workTag，与 element 的 REACT_FRAGMENT_TYPE 不同源，
+		// 判断 Fragment 时必须比较 tag，普通元素才比较 type。
+		const isFragment = newChild.type === REACT_FRAGMENT_TYPE;
 		while (currentFiber !== null) {
 			if (currentFiber.key === newChild.key) {
-				if (currentFiber.type === newChild.type) {
+				const sameType = isFragment
+					? currentFiber.tag === Fragment
+					: currentFiber.type === newChild.type;
+				if (sameType) {
 					let props = newChild.props;
-					if (newChild.type === REACT_FRAGMENT_TYPE) {
+					if (isFragment) {
 						props = newChild.props.children;
 					}
-					const existing = useFiber(currentFiber, newChild.props);
+					const existing = useFiber(currentFiber, props);
 					existing.return = returnFiber;
 					deleteRemainingChildren(returnFiber, currentFiber.sibling);
 					return existing;
@@ -89,8 +95,8 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		const existingChildren: ExistingChildren = new Map();
 		let current = currentFiber;
 		while (current !== null) {
-			const keyToUse =
-				current.key !== null ? current.key : current.index.toString();
+			// 显式 key 为字符串，未指定 key 时用数字位置，避免 0 与 "0" 冲突。
+			const keyToUse = current.key ?? current.index;
 			existingChildren.set(keyToUse, current);
 			current = current.sibling;
 		}
@@ -139,7 +145,15 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		index: number,
 		newChild: any
 	) {
-		const keyToUse = newChild.key ?? index.toString();
+		// 数组中的空位和布尔占位不生成节点，也不参与 key 查找。
+		if (
+			newChild === null ||
+			newChild === undefined ||
+			typeof newChild === 'boolean'
+		) {
+			return null;
+		}
+		const keyToUse = newChild.key ?? index;
 		const before = existingChildren.get(keyToUse);
 
 		// 1. 文本节点
@@ -191,7 +205,7 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 	function updateTextNode(
 		before: FiberNode | undefined,
 		content: string | number,
-		key: string,
+		key: Key,
 		existingChildren: ExistingChildren
 	) {
 		const pendingProps = { content: String(content) };
@@ -206,7 +220,7 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		returnFiber: FiberNode,
 		before: FiberNode | undefined,
 		newChild: ReactElementType,
-		key: string,
+		key: Key,
 		existingChildren: ExistingChildren
 	) {
 		if (newChild.type === REACT_FRAGMENT_TYPE) {
@@ -218,7 +232,8 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 				existingChildren
 			);
 		}
-		if (before && before.tag === HostComponent) {
+		// 复用要求 type 一致；只看 tag 会把同位置的任意宿主节点错当同一个元素。
+		if (before && before.type === newChild.type) {
 			existingChildren.delete(key);
 			return useFiber(before, newChild.props);
 		}
@@ -229,7 +244,7 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 		returnFiber: FiberNode,
 		before: FiberNode | undefined,
 		newChild: any,
-		key: string,
+		key: Key,
 		existingChildren: ExistingChildren
 	) {
 		if (before && before.tag === Fragment) {
@@ -237,7 +252,11 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 			return useFiber(before, newChild);
 		}
 
-		return createFiberFromFragment(newChild, key);
+		// 数字只用于 Map 查找，不把下标写成显式 key。
+		return createFiberFromFragment(
+			newChild,
+			typeof key === 'number' ? null : key
+		);
 	}
 
 	function useFiber(fiber: FiberNode, newProps: Props) {
