@@ -9,6 +9,7 @@ lerna-debug.log*
 
 node_modules
 .study-check
+.trae-html-share-packages
 dist
 dist-ssr
 *.local
