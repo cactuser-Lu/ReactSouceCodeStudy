@@ -208,29 +208,26 @@ function updateEffect(create: EffectCallback | void, deps: EffectDeps | void) {
 	// 当前正在工作的 useEffect
 	const hook = updateWorkInProgressHook();
 	const nextDeps = deps === undefined ? null : (deps as EffectDeps);
-	let destroy: EffectCallback | void;
+	let destroy: EffectCallback | void = undefined;
 
 	if (currentHook !== null) {
 		const prevEffect = currentHook.memoizedState as Effect;
 		destroy = prevEffect.destroy;
-		if (nextDeps !== null) {
-			// 浅比较依赖
-			const prevDeps = prevEffect.deps;
-			// 浅比较相等，依赖没有变化
-			if (areHookInputsEqual(nextDeps, prevDeps)) {
-				hook.memoizedState = pushEffect(Passive, create, destroy, nextDeps);
-				return;
-			}
-			// 浅比较不相等，依赖变化了
-			(currentlyRenderingFiber as FiberNode).flags |= PassiveEffect;
-			hook.memoizedState = pushEffect(
-				Passive | HookHasEffect,
-				create,
-				destroy,
-				nextDeps
-			);
+		// 依赖相等时仍要收集 Effect，保留上次的清理函数。
+		if (areHookInputsEqual(nextDeps, prevEffect.deps)) {
+			hook.memoizedState = pushEffect(Passive, create, destroy, nextDeps);
+			return;
 		}
 	}
+
+	// 未传依赖数组或依赖发生变化，本次提交后需要执行副作用。
+	(currentlyRenderingFiber as FiberNode).flags |= PassiveEffect;
+	hook.memoizedState = pushEffect(
+		Passive | HookHasEffect,
+		create,
+		destroy,
+		nextDeps
+	);
 }
 
 // 更新当前正在工作的 Hook

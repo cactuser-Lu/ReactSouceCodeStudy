@@ -10,5 +10,5 @@ export const MutationMask = Placement | Update | ChildDeletion;
 
 // Fiber 节点本次更新存在副作用
 export const PassiveEffect = 0b0010000;
-// 执行 useEffect 回调函数的时机：依赖变化时，或函数组件卸载时
+// 挂载、未传依赖或依赖变化时处理副作用，删除组件时执行清理
 export const PassiveMask = PassiveEffect | ChildDeletion;

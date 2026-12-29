@@ -102,11 +102,9 @@ function commitRoot(root: FiberRootNode) {
 		}
 	}
 
-	// 判断是否存在需要执行的 commit 操作
-	if (
-		(flags & MutationMask) !== NoFlags ||
-		(subtreeFlags & MutationMask) !== NoFlags
-	) {
+	// 即使 DOM 没有变化，也要遍历 Fiber 树收集待执行的副作用。
+	const commitMask = MutationMask | PassiveMask;
+	if (((flags | subtreeFlags) & commitMask) !== NoFlags) {
 		// TODO: BeforeMutation
 
 		// Mutation
