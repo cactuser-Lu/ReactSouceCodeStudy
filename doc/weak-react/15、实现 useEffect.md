@@ -3,9 +3,9 @@
 我们定义一个 `Effect` 接口，用该接口描述 `useEffect` 函数的数据结构，其中：
 
 - `tag`：表示副作用类型的标记，React 中好几种不同的副作用，如 `Passive`、`Layout` 等；
-- `create`：表示在组件渲染完成后执行的副作用函数，是一个无参数无返回值的函数；
-- `destroy`：表示在组件被销毁前执行的清理函数，也是一个无参数无返回值的函数；
-- `deps`：包含此副作用函数依赖的值，这些值的变化将触发副作用函数的重新执行，是一个数组；
+- `create`：表示提交后执行的副作用回调，可以返回清理函数；
+- `destroy`：表示上次回调返回的清理函数，在副作用重新执行前或组件卸载时调用；
+- `deps`：保存依赖数组，未传时记为 `null`；
 - `next`：是一个指向下一个副作用的指针，这样可以将多个副作用链接在一起，方便查找遍历。
 
 ```ts
@@ -54,14 +54,14 @@ export const Layout = 0b0100; // useLayoutEffect
 然后在 `fiberFlags.ts` 文件中新增更新标记 flags，其中：
 
 - `PassiveEffect`：代表 Fiber 节点本次更新存在副作用；
-- `PassiveMask`：代表需要执行 `useEffect` 回调函数的时机，分别是：依赖变化时，或函数组件卸载时；
+- `PassiveMask`：挂载、未传依赖或依赖变化时处理副作用，删除组件时执行清理；
 
 ```ts
 // weak-react\packages\react-reconciler\src\fiberFlags.ts
 
 // Fiber 节点本次更新存在副作用
 export const PassiveEffect = 0b0010000;
-// 执行 useEffect 回调函数的时机：依赖变化时，或函数组件卸载时
+// 挂载、未传依赖或依赖变化时处理副作用，删除组件时执行清理
 export const PassiveMask = PassiveEffect | ChildDeletion;
 ```
 
@@ -124,7 +124,7 @@ export const useEffect: Dispatcher['useEffect'] = (creact, deps) => {
 - `create`：表示在组件挂载阶段或更新阶段后执行的副作用函数，它是一个无参数无返回值的函数。
 - `deps`：表示副作用函数所依赖的值的集合，当这些值发生变化时，副作用函数将重新执行，是一个数组。
 
-`useEffect` 的回调函数会在组件挂载时或者依赖变化时执行，因此在 `mountEffect` 函数中，我们需要给当前 `FiberNode` 增加一个 `PassiveEffect` 更新标记。
+`useEffect` 的回调函数会在首次挂载提交后执行，因此在 `mountEffect` 函数中，我们需要给当前 `FiberNode` 增加一个 `PassiveEffect` 更新标记。
 
 接着我们要创建一个新的 Effect 对象，并将其添加到当前正在处理的 Hook 上，Effect 对象的 tag 为 `Passive | HookHasEffect`，代表本次更新中需要触发 `useEffect` 的回调函数。
 
@@ -201,19 +201,54 @@ function creactFCUpdateQueue<State>() {
 	updateQueue.lastEffect = null;
 	return updateQueue;
 }
+
+FunctionComponent Fiber
+│
+├── memoizedState                       【管理组件的所有 Hook】
+│    │
+│    ▼
+│   Hook1 (useState)
+│    ├── memoizedState: 0
+│    ├── queue ───────► Update 环形链表
+│    └── next
+│         ▼
+│   Hook2 (useState)
+│    ├── memoizedState: 'lzk'
+│    ├── queue ───────► Update 环形链表
+│    └── next
+│         ▼
+│   Hook3 (useEffect)
+│    ├── memoizedState ──────────► Effect1
+│    ├── queue: null                │  ▲
+│    └── next                       │  │
+│         ▼                         │  │
+│   Hook4 (useEffect)               │  │
+│    ├── memoizedState ──────────► Effect2
+│    ├── queue: null                ▲
+│    └── next: null                 │
+│                                   │
+├── updateQueue                     │    【管理组件级的更新相关数据】
+│    ├── lastEffect ────────────────┘
+│    └── stores（React 源码中）
+│
+├── flags: PassiveEffect                 【当前 Fiber 有副作用】
+│
+└── subtreeFlags                         【子树有哪些副作用】
 ```
 
 ### 15-2-3 实现 updateEffect
 
-`updateEffect` 和 `mountEffect` 的实现原理类似，不同的地方是：
+每次执行 `useEffect` 都要调用 `pushEffect`，把本轮的 Effect 加入当前函数组件的副作用环形链表，并用 `hook.memoizedState` 保存同一个对象。是否添加 `HookHasEffect` 标记，决定本次提交后是否需要重新执行回调。
 
-- 在组件更新阶段，需要增加判断，只有依赖变化时，才标记回调函数执行；
-- 在组件更新阶段，在新的副作用函数执行之前，需要清理之前的副作用；
+| 调用方式 | 首次挂载后 | 组件更新提交后 |
+| --- | --- | --- |
+| `useEffect(fn)` | 执行 | 每次执行 |
+| `useEffect(fn, [])` | 执行 | 跳过 |
+| `useEffect(fn, [count])` | 执行 | 仅在 `count` 变化时执行 |
 
-具体来说，当组件重新渲染时，首先会检查 `useEffect` 的依赖项是否发生了变化：
+未传依赖数组时，`nextDeps` 为 `null`，`areHookInputsEqual` 直接返回 `false`。传入空数组时，前后两次的 `[]` 没有需要比较的元素，比较结果为 `true`。所以只有依赖相等时才提前返回，其他情况都要给 Fiber 加上 `PassiveEffect`，给 Effect 加上 `HookHasEffect`。
 
-- 如果依赖项没有变化，将不会执行新的副作用函数，而是继续使用之前创建的副作用。在这种情况下，为了确保旧的副作用函数能够被正确地清理，需要将之前的副作用的清理函数（即 `prevEffect.destroy`）传递给新创建的副作用函数；
-- 如果依赖项发生了变化，会销毁之前的副作用函数并创建新的副作用函数。在这种情况下，需要确保旧的副作用函数能够被正确地清理，然后再创建新的副作用函数。因此，也需要将旧的副作用函数的清理函数（即 `prevEffect.destroy`）传递给新创建的副作用函数，以便在创建新的副作用函数之前执行清理操作。
+两个分支都会把 `prevEffect.destroy` 存到新的 Effect 中。需要重新执行时，React 会在提交后的副作用处理阶段先调用已有的清理函数，再执行新的 `create`。跳过执行时也要保留清理函数，供后续更新或卸载时使用。
 
 ```ts
 // weak-react\packages\react-reconciler\src\fiberHooks.ts
@@ -223,24 +258,26 @@ function updateEffect(create: EffectCallback | void, deps: EffectDeps | void) {
 	// 当前正在工作的 useEffect
 	const hook = updateWorkInProgressHook();
 	const nextDeps = deps === undefined ? null : (deps as EffectDeps);
-	let destroy: EffectCallback | void;
+	let destroy: EffectCallback | void = undefined;
 
 	if (currentHook !== null) {
 		const prevEffect = currentHook.memoizedState as Effect;
 		destroy = prevEffect.destroy;
-		if (nextDeps !== null) {
-			// 浅比较依赖
-			const prevDeps = prevEffect.deps;
-			// 浅比较相等，依赖没有变化
-			if (areHookInputsEqual(nextDeps, prevDeps)) {
-				hook.memoizedState = pushEffect(Passive, create, destroy, nextDeps);
-				return;
-			}
-			// 浅比较不相等，依赖变化了
-			(currentlyRenderingFiber as FiberNode).flags |= PassiveEffect;
-			hook.memoizedState = pushEffect(Passive | HookHasEffect, create, destroy, nextDeps);
+		// 依赖相等时仍要收集 Effect，保留上次的清理函数。
+		if (areHookInputsEqual(nextDeps, prevEffect.deps)) {
+			hook.memoizedState = pushEffect(Passive, create, destroy, nextDeps);
+			return;
 		}
 	}
+
+	// 未传依赖数组或依赖发生变化，本次提交后需要执行副作用。
+	(currentlyRenderingFiber as FiberNode).flags |= PassiveEffect;
+	hook.memoizedState = pushEffect(
+		Passive | HookHasEffect,
+		create,
+		destroy,
+		nextDeps
+	);
 }
 
 // 浅比较依赖
@@ -309,8 +346,9 @@ function commitRoot(root: FiberRootNode) {
 		}
 	}
 
-	// 判断是否存在需要执行的 commit 操作
-	if ((flags & MutationMask) !== NoFlags || (subtreeFlags & MutationMask) !== NoFlags) {
+	// 即使 DOM 没有变化，也要遍历 Fiber 树收集待执行的副作用。
+	const commitMask = MutationMask | PassiveMask;
+	if (((flags | subtreeFlags) & commitMask) !== NoFlags) {
 		// TODO: BeforeMutation
 
 		// Mutation
