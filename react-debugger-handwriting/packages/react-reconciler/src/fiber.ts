@@ -8,7 +8,12 @@ import {
 import { NoFlags, Flags } from './fiberFlags';
 import { Container } from 'hostConfig';
 import { Lanes, NoLane, NoLanes } from './fiberLanes';
+import { Effect } from './fiberHooks';
 
+export interface PendingPassiveEffects {
+	unmount: Effect[];
+	update: Effect[];
+}
 export class FiberNode {
 	tag: WorkTag;
 	key: Key;
@@ -62,6 +67,7 @@ export class FiberRootNode {
 	pendingLanes: Lanes;
 	finishedLane: Lanes;
 	callbackPriority: Lanes;
+	pendingPassiveEffects: PendingPassiveEffects;
 	constructor(container: Container, hostRootFiber: FiberNode) {
 		this.container = container;
 		this.current = hostRootFiber;
@@ -70,6 +76,10 @@ export class FiberRootNode {
 		this.pendingLanes = NoLanes;
 		this.finishedLane = NoLane;
 		this.callbackPriority = NoLane;
+		this.pendingPassiveEffects = {
+			unmount: [],
+			update: []
+		};
 	}
 }
 

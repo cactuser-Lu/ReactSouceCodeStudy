@@ -1,11 +1,21 @@
 // weak-react\packages\react-reconciler\src\workLoop.ts
 
-import { FiberNode, FiberRootNode, createWorkInProgress } from './fiber';
+import {
+	FiberNode,
+	FiberRootNode,
+	PendingPassiveEffects,
+	createWorkInProgress
+} from './fiber';
 import { beginWork } from './beginWork';
 import { completeWork } from './completeWork';
 import { HostRoot } from './workTags';
-import { MutationMask, NoFlags } from './fiberFlags';
-import { commitMutationEffects } from './commitWork';
+import { MutationMask, NoFlags, PassiveMask } from './fiberFlags';
+import {
+	commitHookEffectListCreate,
+	commitHookEffectListDestory,
+	commitHookEffectListUnmount,
+	commitMutationEffects
+} from './commitWork';
 import {
 	getHighestPriorityLane,
 	Lane,
@@ -14,7 +24,12 @@ import {
 	NoLane,
 	SyncLane
 } from './fiberLanes';
-import { scheduleSyncCallback } from './syncTaskQueue';
+import { flushSyncCallback, scheduleSyncCallback } from './syncTaskQueue';
+import {
+	unstable_scheduleCallback as scheduleCallback,
+	unstable_NormalPriority as NormalPriority
+} from 'scheduler';
+import { HookHasEffect, Passive } from './hookEffectTags';
 
 let workInProgress: FiberNode | null = null;
 let workInProgressRenderLane: Lane = NoLane;
@@ -54,6 +69,8 @@ function performSyncWorkOnRoot(root: FiberRootNode) {
 		ensureRootIsScheduled(root);
 		return;
 	}
+	// 上一轮 create 返回的清理函数需要在本轮 updateEffect 前保存。
+	flushPassiveEffects(root.pendingPassiveEffects);
 	renderRoot(root, lane);
 	commitRoot(root);
 	ensureRootIsScheduled(root);
@@ -90,21 +107,50 @@ function commitRoot(root: FiberRootNode) {
 
 	console.log('commit阶段开始');
 
+	const { flags, subtreeFlags } = finishedWork;
+
 	root.finishedWork = null;
 	markRootFinished(root, root.finishedLane);
 	root.finishedLane = NoLane;
 
-	const subtreeHasEffects =
-		(finishedWork.subtreeFlags & MutationMask) !== NoFlags;
-	const rootEffects = (finishedWork.flags & MutationMask) !== NoFlags;
+	if ((flags | subtreeFlags) & PassiveMask) {
+		scheduleCallback(NormalPriority, () => {
+			flushPassiveEffects(root.pendingPassiveEffects);
+			return;
+		});
+	}
 
-	if (subtreeHasEffects || rootEffects) {
-		commitMutationEffects(finishedWork);
+	const commitMask = MutationMask | PassiveMask;
+	if (((flags | subtreeFlags) & commitMask) !== NoFlags) {
+		commitMutationEffects(finishedWork, root);
 
 		root.current = finishedWork;
 	} else {
 		root.current = finishedWork;
 	}
+}
+
+function flushPassiveEffects(pendingPassiveEffects: PendingPassiveEffects) {
+	if (
+		pendingPassiveEffects.unmount.length === 0 &&
+		pendingPassiveEffects.update.length === 0
+	) {
+		return;
+	}
+	pendingPassiveEffects.unmount.forEach((effect) => {
+		commitHookEffectListUnmount(Passive, effect);
+	});
+	pendingPassiveEffects.unmount = [];
+	pendingPassiveEffects.update.forEach((effect) => {
+		commitHookEffectListDestory(Passive | HookHasEffect, effect);
+	});
+	pendingPassiveEffects.update.forEach((effect) => {
+		commitHookEffectListCreate(Passive | HookHasEffect, effect);
+	});
+
+	pendingPassiveEffects.update = [];
+
+	flushSyncCallback();
 }
 
 function prepareFreshStack(root: FiberRootNode) {

@@ -317,8 +317,12 @@ function ChildReconciler(shouldTrackSideEffects: boolean) {
 			);
 		}
 
-		console.warn('未实现的 reconcile 类型', newChild);
+		if (newChild === null || typeof newChild === 'boolean') {
+			deleteRemainingChildren(returnFiber, currentFiber);
+			return null;
+		}
 
+		console.warn('未实现的 reconcile 类型', newChild);
 		return null;
 	};
 }

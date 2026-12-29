@@ -8,6 +8,11 @@ export const useState: Dispatcher['useState'] = (initialState) => {
 	return dispatcher.useState(initialState);
 };
 
+export const useEffect: Dispatcher['useEffect'] = (create, deps) => {
+	const dispatcher = resolveDispatcher();
+	return dispatcher.useEffect(create, deps);
+};
+
 export { jsx as createElement } from './src/jsx';
 // Fragment 用于经典 JSX 运行时（React.createElement(React.Fragment, ...)）
 export { Fragment } from './src/jsx';

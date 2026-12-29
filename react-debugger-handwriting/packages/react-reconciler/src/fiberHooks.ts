@@ -11,6 +11,8 @@ import {
 import { Action } from 'shared/ReactTypes';
 import { scheduleUpdateOnFiber } from './workLoop';
 import { Lane, NoLane, requestUpdateLanes } from './fiberLanes';
+import { EffectTags, HookHasEffect, Passive } from './hookEffectTags';
+import { PassiveEffect } from './fiberFlags';
 
 let currentRenderingFiber: FiberNode | null = null;
 
@@ -25,10 +27,26 @@ export interface Hook {
 	next: any;
 }
 
+export interface Effect {
+	tag: EffectTags;
+	create: EffectCallback | void;
+	destroy: EffectCallback | void;
+	deps: EffectDeps;
+	next: Effect | null;
+}
+
+export interface FCUpdateQueue<Steate> extends UpdateQueue<Steate> {
+	lastEffect: Effect | null;
+}
+
+type EffectCallback = () => void;
+type EffectDeps = any[] | null;
+
 export function renderWithHooks(workInProgress: FiberNode, renderLane: Lane) {
 	currentRenderingFiber = workInProgress;
 	currentRenderLane = renderLane;
 	workInProgress.memoizedState = null;
+	workInProgress.updateQueue = null;
 
 	const current = workInProgress.alternate;
 
@@ -51,11 +69,13 @@ export function renderWithHooks(workInProgress: FiberNode, renderLane: Lane) {
 }
 
 const HooksDispatcherOnUpdate: Dispatcher = {
-	useState: updateState
+	useState: updateState,
+	useEffect: updateEffect
 };
 
 const HooksDispatcherOnMount: Dispatcher = {
-	useState: mountState
+	useState: mountState,
+	useEffect: mountEffect
 };
 
 function mountWorkInProgressHook(): Hook {
@@ -101,10 +121,99 @@ function mountState<State>(
 	const fiber = currentRenderingFiber;
 	if (fiber === null) throw new Error('Hooks 只能在函数组件中执行');
 
-	const dispatch: Dispatch<State> = action => dispatchSetState(fiber, queue, action);
+	const dispatch: Dispatch<State> = (action) =>
+		dispatchSetState(fiber, queue, action);
 	queue.dispatch = dispatch;
 
 	return [memoizedState, dispatch];
+}
+
+function mountEffect(create: EffectCallback | void, deps: EffectDeps | void) {
+	const hook = mountWorkInProgressHook();
+	const nextDeps = deps === undefined ? null : deps;
+	(currentRenderingFiber as FiberNode).flags |= PassiveEffect;
+	hook.memoizedState = pushEffect(
+		Passive | HookHasEffect,
+		create,
+		undefined,
+		nextDeps
+	);
+}
+
+function pushEffect(
+	tag: EffectTags,
+	create: EffectCallback | void,
+	destroy: EffectCallback | void,
+	deps: EffectDeps
+): Effect {
+	const effect: Effect = {
+		tag,
+		create,
+		destroy,
+		deps,
+		next: null
+	};
+
+	const fiber = currentRenderingFiber as FiberNode;
+	const updateQueue = fiber.updateQueue as FCUpdateQueue<any>;
+	if (updateQueue === null) {
+		const newUpdateQueue = createFCUpdateQueue();
+		effect.next = effect;
+		newUpdateQueue.lastEffect = effect;
+		fiber.updateQueue = newUpdateQueue;
+	} else {
+		const lastEffect = updateQueue.lastEffect;
+		if (lastEffect === null) {
+			effect.next = effect;
+			updateQueue.lastEffect = effect;
+		} else {
+			const firstEffect = lastEffect.next;
+			lastEffect.next = effect;
+			effect.next = firstEffect;
+			updateQueue.lastEffect = effect;
+		}
+	}
+
+	return effect;
+}
+
+function createFCUpdateQueue<State>() {
+	const updateQueue = createUpdateQueue<State>() as FCUpdateQueue<State>;
+	updateQueue.lastEffect = null;
+	return updateQueue;
+}
+
+function updateEffect(create: EffectCallback, deps: EffectDeps | void) {
+	const hook = updateWorkInProgressHook();
+	const nextDeps = deps === undefined ? null : (deps as EffectDeps);
+	let destroy: EffectCallback | void = undefined;
+
+	if (currentHook !== null) {
+		const preEffect = currentHook.memoizedState as Effect;
+		destroy = preEffect.destroy;
+		if (areHookInputsEqual(nextDeps, preEffect.deps)) {
+			hook.memoizedState = pushEffect(Passive, create, destroy, nextDeps);
+			return;
+		}
+	}
+
+	(currentRenderingFiber as FiberNode).flags |= PassiveEffect;
+	hook.memoizedState = pushEffect(
+		Passive | HookHasEffect,
+		create,
+		destroy,
+		nextDeps
+	);
+}
+
+function areHookInputsEqual(newDeps: EffectDeps, preDeps: EffectDeps): boolean {
+	if (newDeps === null || preDeps === null) return false;
+	for (let i = 0; i < newDeps.length && i < preDeps.length; i++) {
+		if (Object.is(newDeps[i], preDeps[i])) continue;
+		return false;
+	}
+
+	return true;
 }
 
 function updateState<State>(): [State, Dispatch<State>] {

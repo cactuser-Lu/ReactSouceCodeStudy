@@ -8,11 +8,13 @@ import {
 	insertChildToContainer,
 	removeChild
 } from 'hostConfig';
-import { FiberNode, FiberRootNode } from './fiber';
+import { FiberNode, FiberRootNode, PendingPassiveEffects } from './fiber';
 import {
 	ChildDeletion,
 	MutationMask,
 	NoFlags,
+	PassiveEffect,
+	PassiveMask,
 	Placement,
 	Update
 } from './fiberFlags';
@@ -23,24 +25,29 @@ import {
 	HostRoot,
 	HostText
 } from './workTags';
+import { EffectTags, HookHasEffect, Passive } from './hookEffectTags';
+import { Effect, FCUpdateQueue } from './fiberHooks';
 
 // 用于追踪当前需要处理的Fiber节点
 let nextEffect: FiberNode | null = null;
 
-export const commitMutationEffects = (finishedWork: FiberNode) => {
+export const commitMutationEffects = (
+	finishedWork: FiberNode,
+	root: FiberRootNode
+) => {
 	nextEffect = finishedWork;
 
 	while (nextEffect !== null) {
 		const child: FiberNode | null = nextEffect.child;
 
 		if (
-			(nextEffect.subtreeFlags & MutationMask) !== NoFlags &&
+			(nextEffect.subtreeFlags & (MutationMask | PassiveMask)) !== NoFlags &&
 			child !== null
 		) {
 			nextEffect = child;
 		} else {
 			up: while (nextEffect !== null) {
-				commitMutationEffectsOnFiber(nextEffect);
+				commitMutationEffectsOnFiber(nextEffect, root);
 
 				const sibling: FiberNode | null = nextEffect.sibling;
 				if (sibling !== null) {
@@ -53,7 +60,10 @@ export const commitMutationEffects = (finishedWork: FiberNode) => {
 	}
 };
 
-function commitMutationEffectsOnFiber(finishedWork: FiberNode) {
+function commitMutationEffectsOnFiber(
+	finishedWork: FiberNode,
+	root: FiberRootNode
+) {
 	const flags = finishedWork.flags;
 	if ((flags & Placement) !== NoFlags) {
 		commitPlacement(finishedWork);
@@ -63,7 +73,7 @@ function commitMutationEffectsOnFiber(finishedWork: FiberNode) {
 		const deletions = finishedWork.deletions;
 		if (deletions !== null) {
 			deletions.forEach((childToDelete) => {
-				commitDeletion(childToDelete);
+				commitDeletion(childToDelete, root);
 			});
 		}
 		finishedWork.flags &= ~ChildDeletion;
@@ -72,9 +82,13 @@ function commitMutationEffectsOnFiber(finishedWork: FiberNode) {
 		commitUpdate(finishedWork);
 		finishedWork.flags &= ~Update;
 	}
+	if ((flags & PassiveEffect) !== NoFlags) {
+		commitPassiveEffect(finishedWork, root, 'update');
+		finishedWork.flags &= ~PassiveEffect;
+	}
 }
 
-const commitDeletion = (childToDelete: FiberNode) => {
+const commitDeletion = (childToDelete: FiberNode, root: FiberRootNode) => {
 	console.log('执行 Deletion 操作', childToDelete);
 
 	const hostParent = getHostParent(childToDelete);
@@ -91,6 +105,7 @@ const commitDeletion = (childToDelete: FiberNode) => {
 				return;
 			case Fragment:
 			case FunctionComponent:
+				commitPassiveEffect(unmountFiber, root, 'unmount');
 				return;
 			default:
 				console.warn('这个删除还没有实现');
@@ -131,6 +146,82 @@ const commitNestUnmounts = (
 		node = node.sibling;
 	}
 };
+
+const commitPassiveEffect = (
+	fiber: FiberNode,
+	root: FiberRootNode,
+	type: keyof PendingPassiveEffects
+) => {
+	if (
+		fiber.tag !== FunctionComponent ||
+		(type === 'update' && (fiber.flags & PassiveEffect) === NoFlags)
+	) {
+		return;
+	}
+
+	const updateQueue = fiber.updateQueue as FCUpdateQueue<any>;
+
+	if (updateQueue !== null) {
+		if (updateQueue.lastEffect === null) {
+			console.warn('commitPassiveEffect: updateQueue.lastEffect is null');
+		} else {
+			root.pendingPassiveEffects[type].push(updateQueue.lastEffect as Effect);
+		}
+	}
+};
+
+function commitHookEffectList(
+	tags: EffectTags,
+	lastEffect: Effect,
+	callback: (effect: Effect) => void
+) {
+	let effect = lastEffect.next as Effect;
+	do {
+		if ((effect.tag & tags) === tags) {
+			callback(effect);
+		}
+		effect = effect.next as Effect;
+	} while (effect !== lastEffect.next);
+}
+
+export function commitHookEffectListUnmount(
+	tags: EffectTags,
+	lastEffect: Effect
+) {
+	commitHookEffectList(tags, lastEffect, (effect) => {
+		const destroy = effect.destroy;
+		if (typeof destroy === 'function') {
+			destroy();
+		}
+		effect.tag &= ~HookHasEffect;
+	});
+}
+
+// 组件卸载时，触发所有上次更新的 destroy
+export function commitHookEffectListDestory(
+	tags: EffectTags,
+	lastEffect: Effect
+) {
+	commitHookEffectList(tags, lastEffect, (effect) => {
+		const destroy = effect.destroy;
+		if (typeof destroy === 'function') {
+			destroy();
+		}
+	});
+}
+
+// 组件卸载时，触发所有这次更新的 create
+export function commitHookEffectListCreate(
+	tags: EffectTags,
+	lastEffect: Effect
+) {
+	commitHookEffectList(tags, lastEffect, (effect) => {
+		const create = effect.create;
+		if (typeof create === 'function') {
+			effect.destroy = create();
+		}
+	});
+}
 
 // 执行 DOM 插入操作，将 FiberNode 对应的 DOM 插入 parent DOM 中
 const commitPlacement = (finishedWork: FiberNode) => {
