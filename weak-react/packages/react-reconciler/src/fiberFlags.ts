@@ -6,7 +6,10 @@ export const Placement = 0b0000010; // 2，表示节点被插入
 export const Update = 0b0000100; // 4，表示节点被更新
 export const ChildDeletion = 0b0001000; // 8，表示子节点被删除
 
-export const MutationMask = Placement | Update | ChildDeletion;
+// Mutation 清理旧布局，Layout 再建立新布局。
+export const LayoutEffect = 0b0100000;
+export const LayoutMask = LayoutEffect;
+export const MutationMask = Placement | Update | ChildDeletion | LayoutEffect;
 
 // Fiber 节点本次更新存在副作用
 export const PassiveEffect = 0b0010000;

@@ -15,9 +15,17 @@ export const useState: Dispatcher['useState'] = (initialState) => {
 	return dispatcher.useState(initialState);
 };
 
-export const useEffect: Dispatcher['useEffect'] = (creact, deps) => {
+export const useEffect: Dispatcher['useEffect'] = (create, deps) => {
 	const dispatcher = resolveDispatcher();
-	return dispatcher.useEffect(creact, deps);
+	return dispatcher.useEffect(create, deps);
+};
+
+export const useLayoutEffect: Dispatcher['useLayoutEffect'] = (
+	create,
+	deps
+) => {
+	const dispatcher = resolveDispatcher();
+	return dispatcher.useLayoutEffect(create, deps);
 };
 
 // 内部数据共享层

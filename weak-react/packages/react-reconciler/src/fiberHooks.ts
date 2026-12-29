@@ -1,4 +1,8 @@
-import { Dispatch, Dispatcher } from 'react/src/currentDispatcher';
+import {
+	Dispatch,
+	Dispatcher,
+	EffectCallback
+} from 'react/src/currentDispatcher';
 import { FiberNode } from './fiber';
 import internals from 'shared/internals';
 import {
@@ -11,8 +15,8 @@ import {
 import { Action } from 'shared/ReactTypes';
 import { scheduleUpdateOnFiber } from './workLoop';
 import { Lane, NoLane, requestUpdateLanes } from './fiberLanes';
-import { EffectTags, HookHasEffect, Passive } from './hookEffectTags';
-import { PassiveEffect } from './fiberFlags';
+import { EffectTags, HookHasEffect, Layout, Passive } from './hookEffectTags';
+import { Flags, LayoutEffect, PassiveEffect } from './fiberFlags';
 
 // 当前正在处理的 FiberNode
 let currentlyRenderingFiber: FiberNode | null = null;
@@ -33,13 +37,12 @@ export interface Hook {
 // 定义 Effect 数据结构
 export interface Effect {
 	tag: EffectTags;
-	create: EffectCallback | void;
-	destroy: EffectCallback | void;
+	create: EffectCallback;
+	destroy: (() => void) | void;
 	deps: EffectDeps;
 	next: Effect | null;
 }
 
-type EffectCallback = () => void;
 type EffectDeps = any[] | null;
 
 // 定义函数组件的 FCUpdateQueue 数据结构
@@ -83,12 +86,14 @@ export function renderWithHooks(workInProgress: FiberNode, lane: Lane) {
 
 const HooksDispatcherOnMount: Dispatcher = {
 	useState: mountState,
-	useEffect: mountEffect
+	useEffect: mountEffect,
+	useLayoutEffect: mountLayoutEffect
 };
 
 const HooksDispatcherOnUpdate: Dispatcher = {
 	useState: updateState,
-	useEffect: updateEffect
+	useEffect: updateEffect,
+	useLayoutEffect: updateLayoutEffect
 };
 
 // 获取当前正在工作的 Hook
@@ -188,46 +193,55 @@ function updateState<State>(): [State, Dispatch<State>] {
 	return [hook.memoizedState, queue.dispatch as Dispatch<State>];
 }
 
-// mount 时的 useEffect
-function mountEffect(create: EffectCallback | void, deps: EffectDeps | void) {
-	// 当前正在工作的 useEffect
-	const hook = mountWorkInProgressHook();
-	const nextDeps = deps === undefined ? null : deps;
+function mountEffect(create: EffectCallback, deps?: any[]) {
+	mountEffectImpl(PassiveEffect, Passive, create, deps);
+}
 
-	(currentlyRenderingFiber as FiberNode).flags |= PassiveEffect;
+function mountLayoutEffect(create: EffectCallback, deps?: any[]) {
+	mountEffectImpl(LayoutEffect, Layout, create, deps);
+}
+
+function updateEffect(create: EffectCallback, deps?: any[]) {
+	updateEffectImpl(PassiveEffect, Passive, create, deps);
+}
+
+function updateLayoutEffect(create: EffectCallback, deps?: any[]) {
+	updateEffectImpl(LayoutEffect, Layout, create, deps);
+}
+
+function mountEffectImpl(
+	fiberFlag: Flags,
+	hookTag: EffectTags,
+	create: EffectCallback,
+	deps?: any[]
+) {
+	const hook = mountWorkInProgressHook();
+	(currentlyRenderingFiber as FiberNode).flags |= fiberFlag;
 	hook.memoizedState = pushEffect(
-		Passive | HookHasEffect,
+		hookTag | HookHasEffect,
 		create,
 		undefined,
-		nextDeps
+		deps ?? null
 	);
 }
 
-// update 时的 useEffect
-function updateEffect(create: EffectCallback | void, deps: EffectDeps | void) {
-	// 当前正在工作的 useEffect
+function updateEffectImpl(
+	fiberFlag: Flags,
+	hookTag: EffectTags,
+	create: EffectCallback,
+	deps?: any[]
+) {
 	const hook = updateWorkInProgressHook();
-	const nextDeps = deps === undefined ? null : (deps as EffectDeps);
-	let destroy: EffectCallback | void = undefined;
-
-	if (currentHook !== null) {
-		const prevEffect = currentHook.memoizedState as Effect;
-		destroy = prevEffect.destroy;
-		// 依赖相等时仍要收集 Effect，保留上次的清理函数。
-		if (areHookInputsEqual(nextDeps, prevEffect.deps)) {
-			hook.memoizedState = pushEffect(Passive, create, destroy, nextDeps);
-			return;
-		}
+	const prevEffect = hook.memoizedState as Effect;
+	const nextDeps = deps ?? null;
+	let tag = hookTag;
+	if (!areHookInputsEqual(nextDeps, prevEffect.deps)) {
+		(currentlyRenderingFiber as FiberNode).flags |= fiberFlag;
+		tag |= HookHasEffect;
 	}
 
-	// 未传依赖数组或依赖发生变化，本次提交后需要执行副作用。
-	(currentlyRenderingFiber as FiberNode).flags |= PassiveEffect;
-	hook.memoizedState = pushEffect(
-		Passive | HookHasEffect,
-		create,
-		destroy,
-		nextDeps
-	);
+	// 即使本轮跳过回调，卸载时仍需要上次的清理函数。
+	hook.memoizedState = pushEffect(tag, create, prevEffect.destroy, nextDeps);
 }
 
 // 更新当前正在工作的 Hook
@@ -279,11 +293,11 @@ function updateWorkInProgressHook(): Hook {
 	return workInProgressHook;
 }
 
-// 将 useEffect 副作用按照执行顺序构建成一个副作用链表。
+// 两类 Effect 按 Hook 调用顺序共用一条环形链表。
 function pushEffect(
 	tag: EffectTags,
-	create: EffectCallback | void,
-	destroy: EffectCallback | void,
+	create: EffectCallback,
+	destroy: Effect['destroy'],
 	deps: EffectDeps
 ): Effect {
 	const effect: Effect = {
@@ -321,7 +335,8 @@ function areHookInputsEqual(
 	prevDeps: EffectDeps
 ): boolean {
 	if (nextDeps === null || prevDeps === null) return false;
-	for (let i = 0; i < nextDeps.length && i < prevDeps.length; i++) {
+	if (nextDeps.length !== prevDeps.length) return false;
+	for (let i = 0; i < nextDeps.length; i++) {
 		if (Object.is(nextDeps[i], prevDeps[i])) {
 			continue;
 		}

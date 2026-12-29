@@ -1,11 +1,15 @@
 import { Action } from 'shared/ReactTypes';
 
+export type EffectCallback = () => void | (() => void);
+type EffectHook = (create: EffectCallback, deps?: any[]) => void;
+
 // const [data, setData] = useState(0);
 // or
 // const [data, setData] = useState(0data) => data + 1);
 export interface Dispatcher {
 	useState: <S>(initialState: (() => S) | S) => [S, Dispatch<S>];
-	useEffect: (callback: () => void | void, deps: any[] | void) => void;
+	useEffect: EffectHook;
+	useLayoutEffect: EffectHook;
 }
 
 export type Dispatch<State> = (action: Action<State>) => void;

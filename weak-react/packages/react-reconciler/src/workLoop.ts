@@ -7,11 +7,12 @@ import {
 import { beginWork } from './beginWork';
 import { completeWork } from './completeWork';
 import { HostRoot } from './workTags';
-import { MutationMask, NoFlags, PassiveMask } from './fiberFlags';
+import { LayoutMask, MutationMask, NoFlags, PassiveMask } from './fiberFlags';
 import {
 	commitHookEffectListCreate,
-	commitHookEffectListDestory,
+	commitHookEffectListDestroy,
 	commitHookEffectListUnmount,
+	commitLayoutEffects,
 	commitMutationEffects
 } from './commitWork';
 import {
@@ -93,7 +94,7 @@ function commitRoot(root: FiberRootNode) {
 		if (!rootDoesHasPassiveEffects) {
 			rootDoesHasPassiveEffects = true;
 			// 调度副作用
-			// 回调函数在 setTimeout 中以 NormalPriority 优先级被调度执行
+			// 交给 Scheduler 调度，下一次同步渲染前也可能提前刷新。
 			scheduleCallback(NormalPriority, () => {
 				// 执行副作用
 				flushPassiveEffects(root.pendingPassiveEffects);
@@ -109,12 +110,11 @@ function commitRoot(root: FiberRootNode) {
 
 		// Mutation
 		commitMutationEffects(finishedWork, root);
-		// Fiber 树切换，workInProgress 变成 current
-		root.current = finishedWork;
+	}
 
-		// TODO: Layout
-	} else {
-		root.current = finishedWork;
+	root.current = finishedWork;
+	if (((flags | subtreeFlags) & LayoutMask) !== NoFlags) {
+		commitLayoutEffects(finishedWork);
 	}
 
 	rootDoesHasPassiveEffects = false;
@@ -226,7 +226,7 @@ function flushPassiveEffects(pendingPassiveEffects: PendingPassiveEffects) {
 
 	// 再触发所有上次更新的 destroy
 	pendingPassiveEffects.update.forEach((effect) => {
-		commitHookEffectListDestory(Passive | HookHasEffect, effect);
+		commitHookEffectListDestroy(Passive | HookHasEffect, effect);
 	});
 
 	// 再触发所有这次更新的 create

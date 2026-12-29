@@ -9,6 +9,9 @@ import {
 import { FiberNode, FiberRootNode, PendingPassiveEffects } from './fiber';
 import {
 	ChildDeletion,
+	Flags,
+	LayoutEffect,
+	LayoutMask,
 	MutationMask,
 	NoFlags,
 	PassiveEffect,
@@ -23,47 +26,56 @@ import {
 	HostText
 } from './workTags';
 import { Effect, FCUpdateQueue } from './fiberHooks';
-import { EffectTags, HookHasEffect } from './hookEffectTags';
+import { EffectTags, HookHasEffect, Layout } from './hookEffectTags';
 
-// 用于追踪当前需要处理的Fiber节点
-let nextEffect: FiberNode | null = null;
-
-// mutation 阶段，提交 HostComponent 的 side effect，也就是DOM节点的操作(增删改)
-export const commitMutationEffects = (
+// 两个阶段都先处理子节点，回到父节点时再执行该阶段的工作。
+function traverseEffects(
 	finishedWork: FiberNode,
-	root: FiberRootNode
-) => {
-	nextEffect = finishedWork;
-
-	// 深度优先遍历 Fiber 树，寻找更新 flags
+	mask: Flags,
+	visit: (fiber: FiberNode) => void
+) {
+	let nextEffect: FiberNode | null = finishedWork;
 	while (nextEffect !== null) {
-		// 向下遍历
 		const child: FiberNode | null = nextEffect.child;
-		if (
-			(nextEffect.subtreeFlags & (MutationMask | PassiveMask)) !== NoFlags &&
-			child !== null
-		) {
-			// 子节点存在 mutation 阶段需要执行的 flags
+		if ((nextEffect.subtreeFlags & mask) !== NoFlags && child !== null) {
 			nextEffect = child;
-		} else {
-			// 子节点不存在 mutation 阶段需要执行的 flags 或没有子节点
-			// 向上遍历
-			up: while (nextEffect !== null) {
-				// 处理 flags
-				commitMutationEffectsOnFiber(nextEffect, root);
-
-				const sibling: FiberNode | null = nextEffect.sibling;
-				// 遍历兄弟节点
-				if (sibling !== null) {
-					nextEffect = sibling;
-					break up;
-				}
-				// 遍历父节点
-				nextEffect = nextEffect.return;
+			continue;
+		}
+		while (nextEffect !== null) {
+			visit(nextEffect);
+			if (nextEffect.sibling !== null) {
+				nextEffect = nextEffect.sibling;
+				break;
 			}
+			nextEffect = nextEffect.return;
 		}
 	}
-};
+}
+
+export function commitMutationEffects(
+	finishedWork: FiberNode,
+	root: FiberRootNode
+) {
+	traverseEffects(finishedWork, MutationMask | PassiveMask, (fiber) => {
+		commitMutationEffectsOnFiber(fiber, root);
+	});
+}
+
+function getLastEffect(fiber: FiberNode) {
+	const queue = fiber.updateQueue as FCUpdateQueue<any> | null;
+	return queue?.lastEffect ?? null;
+}
+
+export function commitLayoutEffects(finishedWork: FiberNode) {
+	traverseEffects(finishedWork, LayoutMask, (fiber) => {
+		if ((fiber.flags & LayoutEffect) === NoFlags) return;
+		const lastEffect = getLastEffect(fiber);
+		if (lastEffect !== null) {
+			commitHookEffectListCreate(Layout | HookHasEffect, lastEffect);
+		}
+		fiber.flags &= ~LayoutEffect;
+	});
+}
 
 // 遍历 Fiber 树，处理 flags
 const commitMutationEffectsOnFiber = (
@@ -88,6 +100,13 @@ const commitMutationEffectsOnFiber = (
 	if ((flags & Update) !== NoFlags) {
 		commitUpdate(finishedWork);
 		finishedWork.flags &= ~Update;
+	}
+	if ((flags & LayoutEffect) !== NoFlags) {
+		const lastEffect = getLastEffect(finishedWork);
+		if (lastEffect !== null) {
+			commitHookEffectListDestroy(Layout | HookHasEffect, lastEffect);
+		}
+		// 还要靠 LayoutEffect 找到本轮的 create，暂不清掉。
 	}
 	if ((flags & PassiveEffect) !== NoFlags) {
 		// 收集回调
@@ -217,9 +236,14 @@ const commitDeletion = (childToDelete: FiberNode, root: FiberRootNode) => {
 			case HostText:
 				recordChildrenToDelete(rootChildrenToDelete, unmountFiber);
 				return;
-			case FunctionComponent:
+			case FunctionComponent: {
+				const lastEffect = getLastEffect(unmountFiber);
+				if (lastEffect !== null) {
+					commitHookEffectListUnmount(Layout, lastEffect);
+				}
 				commitPassiveEffect(unmountFiber, root, 'unmount');
 				return;
+			}
 			default:
 				if (__DEV__) {
 					console.warn('未实现的 delete 类型', unmountFiber);
@@ -310,7 +334,7 @@ const commitPassiveEffect = (
 	}
 };
 
-// 用于追踪当前需要处理的Fiber节点
+// 环上可能同时有 Layout 和 Passive，必须满足所有请求的位。
 const commitHookEffectList = (
 	tags: EffectTags,
 	lastEffect: Effect,
@@ -340,8 +364,8 @@ export function commitHookEffectListUnmount(
 	});
 }
 
-// 组件卸载时，触发所有上次更新的 destroy
-export function commitHookEffectListDestory(
+// 依赖变化时，先执行上次的 destroy
+export function commitHookEffectListDestroy(
 	tags: EffectTags,
 	lastEffect: Effect
 ) {
@@ -353,7 +377,7 @@ export function commitHookEffectListDestory(
 	});
 }
 
-// 组件卸载时，触发所有这次更新的 create
+// 挂载或更新时，保存本轮 create 返回的清理函数
 export function commitHookEffectListCreate(
 	tags: EffectTags,
 	lastEffect: Effect
