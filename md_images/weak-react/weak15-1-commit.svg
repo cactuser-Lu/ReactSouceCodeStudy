@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="382" viewBox="0 0 1000 382" role="img" aria-labelledby="title">
+  <title id="title">标签文字由 A 变为 B 时的提交顺序</title>
+  <style>
+    text{font:18px "Microsoft YaHei",sans-serif;fill:#193344}
+    .head{font-size:21px;font-weight:700}
+    .muted{font-size:16px;fill:#466075}
+    .green{font-weight:700;fill:#09634c}
+    .blue{font-weight:700;fill:#39529b}
+    .line{fill:none;stroke:#698094;stroke-width:2;marker-end:url(#arrow)}
+  </style>
+  <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 0 8Z" fill="#698094"/></marker></defs>
+  <rect width="1000" height="382" rx="18" fill="#f3f7fa"/>
+  <text x="28" y="39" class="head">切换文字 A → B</text>
+  <text x="247" y="38" class="muted">同一次提交中，先清理旧布局，再测量新布局</text>
+  <rect x="216" y="61" width="758" height="189" rx="14" fill="#e0f2eb"/>
+  <text x="235" y="90" class="green">Commit · 同步执行</text>
+  <g fill="white" stroke="#c4d4de">
+    <rect x="25" y="108" width="170" height="122" rx="10"/>
+    <rect x="235" y="108" width="206" height="122" rx="10"/>
+    <rect x="485" y="108" width="204" height="122" rx="10"/>
+    <rect x="733" y="108" width="221" height="122" rx="10"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="110" y="142" class="head">Render</text>
+    <text x="110" y="177">比较 [A] 和 [B]</text>
+    <text x="110" y="206" class="muted">登记 Effect</text>
+    <text x="338" y="142" class="head">Mutation</text>
+    <text x="338" y="177">修改 DOM</text>
+    <text x="338" y="206" class="green">layout destroy A</text>
+    <text x="587" y="142" class="head">切换 Fiber 树</text>
+    <text x="587" y="177">root.current</text>
+    <text x="587" y="206">= finishedWork</text>
+    <text x="843" y="142" class="head">Layout</text>
+    <text x="843" y="177" class="green">layout create B</text>
+    <text x="843" y="206" class="muted">读取新 DOM 的宽度</text>
+  </g>
+  <path class="line" d="M195 169H232"/>
+  <path class="line" d="M441 169H482"/>
+  <path class="line" d="M689 169H730"/>
+  <path class="line" stroke-dasharray="6 4" d="M338 230V285"/>
+  <text x="353" y="272" class="muted">收集到 pendingPassiveEffects</text>
+  <rect x="25" y="290" width="949" height="68" rx="12" fill="#e3eafa"/>
+  <text x="46" y="331" class="blue">flushPassiveEffects</text>
+  <text x="270" y="331">passive destroy A</text>
+  <path class="line" d="M432 325H479"/>
+  <text x="500" y="331">passive create B</text>
+  <text x="692" y="331" class="muted">调度任务中或下轮渲染前执行</text>
+</svg>

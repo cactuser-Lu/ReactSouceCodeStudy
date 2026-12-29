@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="410" viewBox="0 0 1000 410" role="img" aria-labelledby="title">
+  <title id="title">Label 的 Hook 单链表与 Effect 环形链表，两个 Hook 引用环上的同一批对象</title>
+  <style>
+    text{font:18px "Microsoft YaHei",sans-serif;fill:#193344}
+    .head{font-size:21px;font-weight:700}
+    .note{font-size:16px;fill:#466075}
+    .line{fill:none;stroke:#698094;stroke-width:2;marker-end:url(#arrow)}
+    .green{font-weight:700;fill:#09634c}
+    .blue{font-weight:700;fill:#39529b}
+  </style>
+  <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 0 8Z" fill="#698094"/></marker></defs>
+  <rect width="1000" height="410" rx="18" fill="#f3f7fa"/>
+  <text x="28" y="40" class="head">Label 首次渲染</text>
+  <text x="233" y="39" class="note">Fiber.flags 包含 PassiveEffect 和 LayoutEffect</text>
+  <g fill="white" stroke="#c4d4de">
+    <rect x="247" y="79" width="150" height="72" rx="10"/>
+    <rect x="465" y="79" width="195" height="72" rx="10"/>
+    <rect x="727" y="79" width="241" height="72" rx="10"/>
+  </g>
+  <text x="28" y="121">fiber.memoizedState</text>
+  <path class="line" d="M210 115H244"/>
+  <path class="line" d="M397 115H462"/>
+  <path class="line" d="M660 115H724"/>
+  <text class="note" x="411" y="101">next</text>
+  <text class="note" x="675" y="101">next</text>
+  <g text-anchor="middle">
+    <text x="322" y="108">useState</text>
+    <text x="322" y="134" class="note">width = 0</text>
+    <text x="562" y="108">useEffect</text>
+    <text x="562" y="134" class="note">memoizedState</text>
+    <text x="847" y="108">useLayoutEffect</text>
+    <text x="847" y="134" class="note">memoizedState</text>
+    <rect x="458" y="206" width="210" height="94" rx="10" fill="#e3eafa"/>
+    <rect x="727" y="206" width="241" height="94" rx="10" fill="#ddf2e9"/>
+    <text x="562" y="241" class="blue">Effect P · 首节点</text>
+    <text x="562" y="274" style="font-size:16px">Passive | HookHasEffect</text>
+    <text x="847" y="241" class="green">Effect L · 尾节点</text>
+    <text x="847" y="274" style="font-size:16px">Layout | HookHasEffect</text>
+  </g>
+  <path class="line" d="M562 151V203"/>
+  <path class="line" d="M847 151V203"/>
+  <path class="line" d="M668 252H724"/>
+  <text class="note" x="680" y="237">next</text>
+  <path class="line" d="M800 300V337H562V303"/>
+  <text class="note" x="611" y="326">next 回到首节点</text>
+  <text x="28" y="225" class="head">遍历时从哪里开始？</text>
+  <text x="28" y="262">lastEffect.next 指向 P</text>
+  <text x="28" y="295" class="note">Layout 阶段经过 P，只执行 L 的回调。</text>
+  <text x="28" y="381">fiber.updateQueue.lastEffect</text>
+  <path class="line" d="M278 375H903V303"/>
+</svg>
